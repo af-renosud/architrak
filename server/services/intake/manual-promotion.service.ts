@@ -23,7 +23,7 @@ import { roundCurrency, deriveTvaAmount } from "../../../shared/financial-utils"
 import { safeExtractBic, safeExtractIban } from "../../../shared/iban";
 import { toSentenceCase } from "../../lib/sentence-case";
 import { validateExtraction, type ValidationWarning } from "../extraction-validator";
-import { coerceBbox } from "../devis-upload.service";
+import { buildAcompteInsertFields, coerceBbox } from "../devis-upload.service";
 import { triggerDevisTranslation } from "../devis-translation";
 import { enqueueReconciliation } from "../reconciliation/reconciliation-queue.service";
 import { reconcileAdvisories } from "../advisory-reconciler";
@@ -396,6 +396,9 @@ export async function promoteParkedFinancialDocument(
           extractedBic: safeExtractBic(parsed.bic),
           notes: `Manual intake override: ${note}`,
           manualIntakeReviewRequired: true,
+          // Same deposit terms as a normal upload; without them the deposit
+          // gate and the guided certificate's deposit step never appear.
+          ...buildAcompteInsertFields(corrected, String(amounts.ht)),
         })
         .onConflictDoNothing({
           target: devis.sourceIntakeDocumentId,

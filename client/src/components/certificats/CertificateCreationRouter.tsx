@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { GenerateDepositCertificateButton } from "@/components/devis/GenerateDepositCertificateButton";
+import { unappliedExtractedDeposit } from "@shared/deposit-terms";
 
 /**
  * Task #874 — certificate creation starts from where the figures come from:
@@ -26,6 +27,11 @@ export const MANUAL_EXCEPTION_REASON_MIN = 10;
 export interface CertificateCreationOptions {
   /** Pending deposit with no live deposit certificate yet. */
   deposit: { label: string } | null;
+  /**
+   * The quotation PDF announces a deposit that was never set up on the
+   * quotation, so the deposit step cannot be offered yet.
+   */
+  depositNotSetUp: { label: string; wording: string | null } | null;
   /** Approved, unpaid, uncertified invoices on this quotation. */
   eligibleInvoices: Invoice[];
   /** Invoices on this quotation still waiting for review (draft or pending). */
@@ -98,13 +104,25 @@ export function resolveCertificateCreationOptions(input: {
     !hasLiveDepositCert
       ? { label: depositLabel(devis) }
       : null;
+  const unapplied = unappliedExtractedDeposit(devis);
+  const depositNotSetUp = unapplied && !hasLiveDepositCert
+    ? {
+        label: depositLabel({
+          acomptePercent: unapplied.percent != null ? String(unapplied.percent) : null,
+          acompteAmountHt: unapplied.amountHt != null ? String(unapplied.amountHt) : null,
+          amountHt: devis.amountHt,
+        }),
+        wording: unapplied.wording,
+      }
+    : null;
   return {
     deposit,
+    depositNotSetUp,
     eligibleInvoices,
     awaitingReview,
     isSupplier,
     manualAllowed: !isSupplier && eligibleInvoices.length === 0,
-    goStraightToInvoices: eligibleInvoices.length > 0 && deposit == null,
+    goStraightToInvoices: eligibleInvoices.length > 0 && deposit == null && depositNotSetUp == null,
   };
 }
 
@@ -132,7 +150,7 @@ export function CertificateCreationRouter({
   const [askingReason, setAskingReason] = useState(false);
   const [reason, setReason] = useState("");
   const quotation = devis.devisCode || devis.devisNumber || `Devis #${devis.id}`;
-  const { deposit, eligibleInvoices, awaitingReview, manualAllowed, isSupplier } = options;
+  const { deposit, depositNotSetUp, eligibleInvoices, awaitingReview, manualAllowed, isSupplier } = options;
   const trimmed = reason.trim();
   const reasonValid = trimmed.length >= MANUAL_EXCEPTION_REASON_MIN;
   const close = (next: boolean) => {
@@ -179,6 +197,26 @@ export function CertificateCreationRouter({
                     close(false);
                   }}
                 />
+              </div>
+            )}
+
+            {depositNotSetUp && (
+              <div
+                className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-3 dark:bg-amber-950/30"
+                data-testid="router-deposit-not-set-up"
+              >
+                <FileWarning size={14} className="mt-0.5 shrink-0 text-amber-700" />
+                <div className="min-w-0 text-[11px] text-amber-900 dark:text-amber-200">
+                  <p className="font-semibold">
+                    The quotation PDF asks for a deposit ({depositNotSetUp.label.replace(/^Deposit ?/, "") || "amount not read"}), but it is not set up on this quotation.
+                  </p>
+                  {depositNotSetUp.wording && (
+                    <p className="mt-0.5 italic">“{depositNotSetUp.wording}”</p>
+                  )}
+                  <p className="mt-0.5">
+                    To certify the deposit first, edit the quotation and tick “Acompte requis”.
+                  </p>
+                </div>
               </div>
             )}
 

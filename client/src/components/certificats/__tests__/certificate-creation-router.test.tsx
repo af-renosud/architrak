@@ -115,6 +115,39 @@ describe("resolveCertificateCreationOptions", () => {
     expect(options.manualAllowed).toBe(true);
   });
 
+  it("flags a deposit the PDF asks for that was never set up, and stops the jump to invoices", () => {
+    const options = resolve({
+      devis: {
+        amountHt: "14527.40",
+        acompteRequired: false,
+        aiExtractedData: {
+          acompteRequired: true,
+          acomptePercent: 30,
+          acompteTrigger: "ACOMPTE DE 30% A LA SIGNATURE DU DEVIS\nREGLEMENTS SUR PRESENTATIONS DE FACTURES",
+        },
+      },
+      invoices: [invoice(1, "approved")],
+    });
+    expect(options.deposit).toBeNull();
+    expect(options.depositNotSetUp?.label).toMatch(/^Deposit 30% · 4[\s\u00a0\u202f]358,22 € HT$/);
+    expect(options.depositNotSetUp?.wording).toBe("ACOMPTE DE 30% A LA SIGNATURE DU DEVIS");
+    expect(options.goStraightToInvoices).toBe(false);
+    renderRouter(options);
+    expect(screen.getByTestId("router-deposit-not-set-up")).toHaveTextContent(/not set up on this quotation/);
+  });
+
+  it("does not flag the PDF deposit once the quotation's own deposit is set up", () => {
+    const options = resolve({
+      devis: {
+        acompteRequired: true,
+        acompteState: "pending",
+        acomptePercent: "30",
+        aiExtractedData: { acompteRequired: true, acomptePercent: 30 },
+      },
+    });
+    expect(options.depositNotSetUp).toBeNull();
+  });
+
   it("never allows manual entry for a supplier", () => {
     const options = resolve({ supplier: true });
     expect(options.manualAllowed).toBe(false);

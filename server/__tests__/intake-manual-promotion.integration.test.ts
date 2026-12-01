@@ -265,6 +265,36 @@ describe("parked financial document manual promotion", () => {
       .where(eq(intakeManualPromotions.id, audits[0].id))).rejects.toThrow(/Failed query/);
   });
 
+  it("carries the PDF's deposit terms onto the promoted devis like a normal upload", async () => {
+    const source = await createSource({
+      extractedData: {
+        documentType: "quotation",
+        contractorName: "Clim contractor",
+        amountHt: 14527.4,
+        amountTtc: 16462.9,
+        acompteRequired: true,
+        acomptePercent: 30,
+        acompteTrigger: "ACOMPTE DE 30% A LA SIGNATURE DU DEVIS",
+      },
+    });
+    const result = await promoteParkedFinancialDocument({
+      intakeDocumentId: source.id,
+      expectedFingerprint: fingerprint,
+      kind: "devis",
+      contractorId,
+      note: "Confirmed as an air-conditioning quotation.",
+      confirmedByUserId: userId,
+    });
+    const [created] = await db.select().from(devis).where(eq(devis.id, result.id));
+    expect(created).toMatchObject({
+      acompteRequired: true,
+      acomptePercent: "30.00",
+      acompteAmountHt: "4358.22",
+      acompteTrigger: "ACOMPTE DE 30% A LA SIGNATURE DU DEVIS",
+      acompteState: "pending",
+    });
+  });
+
   it("creates a source-linked invoice shell only for an explicit devis in the same project", async () => {
     const source = await createSource({ extractedData: null });
     const result = await promoteParkedFinancialDocument({

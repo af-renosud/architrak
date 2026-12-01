@@ -103,6 +103,7 @@ import { normalizeRef } from "@shared/intake-dedup";
 import { DuplicateExtractionHistory } from "@/components/devis/DuplicateExtractionHistory";
 import { ClientSealedCopies, type ClientCopySummary } from "@/components/devis/ClientSealedCopies";
 import { commitmentLabel, type FinancialSummary as ProjectFinancialSummary } from "@/lib/financial-summary";
+import { unappliedExtractedDeposit } from "@shared/deposit-terms";
 
 export type LotCodeValue = {
   lotCatalogId: number | null;
@@ -1167,6 +1168,21 @@ function DevisRow({ d, projectId, contractors, lots, isArchived, expanded, openC
                 )}
                 {d.acompteRequired && d.acompteState !== "none" && (
                   <AcompteBadge devis={d} />
+                )}
+                {!isArchived && unappliedExtractedDeposit(d) && (
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-0.5 rounded bg-amber-100 dark:bg-amber-900/40 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-widest text-amber-700 dark:text-amber-400 hover:bg-amber-200"
+                    title={`The PDF asks for a deposit${unappliedExtractedDeposit(d)?.wording ? `: “${unappliedExtractedDeposit(d)?.wording}”` : ""}. It is not set up on this quotation, so certificate creation won't offer it. Click to set it up.`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onEditRefs(d);
+                    }}
+                    data-testid={`badge-deposit-not-set-up-${d.id}`}
+                  >
+                    <AlertTriangle size={9} />
+                    Deposit not set up
+                  </button>
                 )}
                 <FeeOverrideBadge devis={d} />
                 <ContractorCopyCardStatus devisId={d.id} projectId={d.projectId} isArchived={isArchived}
@@ -2248,6 +2264,7 @@ function EditDevisRefsDialog({ devis, projectId, contractors, onClose }: EditDev
   const [acompteRequired, setAcompteRequired] = useState<boolean>(devis.acompteRequired === true);
   const [acomptePercent, setAcomptePercent] = useState<string>(devis.acomptePercent ?? "");
   const [acompteAmountHt, setAcompteAmountHt] = useState<string>(devis.acompteAmountHt ?? "");
+  const extractedDeposit = unappliedExtractedDeposit(devis);
   const [allowProgressBeforeAcompte, setAllowProgressBeforeAcompte] = useState<boolean>(
     devis.allowProgressBeforeAcompte === true,
   );
@@ -2461,6 +2478,32 @@ function EditDevisRefsDialog({ devis, projectId, contractors, onClose }: EditDev
             </p>
           </div>
           <div className="space-y-2 rounded border border-border/60 bg-muted/30 p-2">
+            {extractedDeposit && !acompteRequired && (
+              <div
+                className="flex items-start justify-between gap-2 rounded border border-amber-300 bg-amber-50 p-2 text-[11px] text-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+                data-testid="hint-edit-devis-extracted-deposit"
+              >
+                <span>
+                  The PDF asks for a deposit
+                  {extractedDeposit.percent != null ? ` of ${extractedDeposit.percent.toLocaleString("fr-FR")}%` : ""}
+                  {extractedDeposit.wording ? <>: <em>“{extractedDeposit.wording}”</em></> : "."}
+                </span>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-6 shrink-0 px-2 text-[10px]"
+                  onClick={() => {
+                    setAcompteRequired(true);
+                    if (extractedDeposit.percent != null) setAcomptePercent(String(extractedDeposit.percent));
+                    if (extractedDeposit.amountHt != null) setAcompteAmountHt(extractedDeposit.amountHt.toFixed(2));
+                  }}
+                  data-testid="button-edit-devis-use-extracted-deposit"
+                >
+                  Use these terms
+                </Button>
+              </div>
+            )}
             <div className="flex items-center gap-2">
               <input
                 type="checkbox"
