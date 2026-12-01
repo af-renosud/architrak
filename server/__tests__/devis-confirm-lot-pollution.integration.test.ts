@@ -58,6 +58,7 @@ const { state, storageSpy, dbSpy } = vi.hoisted(() => {
       state.lotCatalog.find((e) => e.code === code.trim().toUpperCase()),
     ),
     getLotCatalog: vi.fn(async () => state.lotCatalog),
+    getLotCatalogEntry: vi.fn(async (id: number) => state.lotCatalog.find((e) => e.id === id)),
     createProjectDocument: vi.fn(async (data: Omit<ProjectDocument, "id">) => {
       const row = { id: nid(), ...data } as ProjectDocument;
       state.projectDocuments.push(row);
@@ -276,6 +277,11 @@ vi.mock("../services/advisory-reconciler", () => ({
   getAdvisoriesForDevis: vi.fn(async () => []),
   acknowledgeAdvisoryForSubject: vi.fn(async () => null),
 }));
+vi.mock("../lib/devis-code", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/devis-code")>()),
+  isLotSequenceTaken: vi.fn(async () => false),
+  findNextLotSequence: vi.fn(async () => 1),
+}));
 vi.mock("../services/benchmark-tags", () => ({
   normalizeUnit: (u: string | null) => u,
 }));
@@ -453,5 +459,33 @@ describe("devis confirm flow — lot pollution guard (integration)", () => {
     expect(storageSpy.updateLot).not.toHaveBeenCalled();
     expect(state.lots).toEqual(lotsBefore);
     expect(((await storageSpy.getDevis(devisRow.id)) as Devis).lotId).toBeNull();
+  });
+
+  it("fills the lot assignment from the lot the architect picked for the devis code at confirm", async () => {
+    const upload = await processDevisUpload(1, {
+      originalname: "devis.pdf",
+      buffer: Buffer.from("%PDF-1.7 fake"),
+      mimetype: "application/pdf",
+    });
+    const devisRow = (upload.data as { devis: Devis }).devis;
+    expect(devisRow.lotId).toBeNull();
+
+    const confirmResp = await fetch(`${baseUrl}/api/devis/${devisRow.id}/confirm`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        lotCode: { lotCatalogId: 2, lotRefText: "GO", lotSequence: 2, lotDescription: "DÉCOUPE MÉCANIQUE" },
+      }),
+    });
+    expect(confirmResp.status).toBe(200);
+    const confirmed = (await confirmResp.json()) as Devis;
+    const goLot = state.lots.find((l) => l.projectId === 1 && l.lotNumber === "GO");
+    expect(goLot).toBeDefined();
+    expect(confirmed.lotId).toBe(goLot!.id);
+    expect(confirmed.devisCode).toBe("GO.2.DÉCOUPE MÉCANIQUE");
+    // Assigning the code's lot clears the stale "needs new lot" advisory.
+    expect((confirmed.validationWarnings as ValidationWarning[]).some((w) => w.field === "lotReferences")).toBe(false);
+    // The existing ELECTRICITE project lot is untouched.
+    expect(state.lots.find((l) => l.id === 100)?.descriptionFr).toBe("Original electrical scope (do not overwrite)");
   });
 });

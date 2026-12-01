@@ -2276,6 +2276,8 @@ function EditDevisRefsDialog({ devis, projectId, contractors, onClose }: EditDev
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "devis") });
+      // The devis-code lot also fills the lot assignment server-side.
+      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "lots") });
       queryClient.invalidateQueries({ queryKey: ["/api/devis", devis.id, "ref-edits"] });
       toast({ title: "References updated" });
       onClose();
@@ -2895,6 +2897,7 @@ function DraftReviewPanel({ data, projectId, contractors, onClose, isArchived = 
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "devis") });
       queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "financial-summary") });
+      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "lots") });
       toast({ title: "Devis confirmed", description: "Draft has been confirmed and is now pending" });
       onClose();
     },

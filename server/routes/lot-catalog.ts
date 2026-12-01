@@ -3,9 +3,8 @@ import { z } from "zod";
 import { storage } from "../storage";
 import { insertLotCatalogSchema } from "@shared/schema";
 import { validateRequest } from "../middleware/validate";
-import { reconcileAdvisories } from "../services/advisory-reconciler";
+import { assignDevisToCatalogLot } from "../services/devis-lot-assignment.service";
 import { translateLotDescription } from "../services/lot-translation";
-import type { ValidatorWarningLike } from "@shared/advisory-codes";
 
 const router = Router();
 
@@ -172,28 +171,11 @@ router.post(
       }
     }
 
-    const lot = await storage.ensureProjectLotFromCatalog(projectId, catalogCode);
+    const lot = devisId !== undefined && devis
+      ? await assignDevisToCatalogLot(devis, catalogCode)
+      : await storage.ensureProjectLotFromCatalog(projectId, catalogCode);
     if (!lot) {
       return res.status(404).json({ message: `Lot code "${catalogCode}" not found in master list` });
-    }
-    if (devisId !== undefined && devis) {
-      const updates: Record<string, unknown> = { lotId: lot.id };
-
-      // Clear stale "needs new lot" warnings now that a master code is assigned.
-      const existingWarnings = (devis.validationWarnings as ValidatorWarningLike[] | null) ?? [];
-      const remainingWarnings = existingWarnings.filter((w) => w?.field !== "lotReferences");
-      if (remainingWarnings.length !== existingWarnings.length) {
-        updates.validationWarnings = remainingWarnings;
-      }
-
-      await storage.updateDevis(devisId, updates);
-
-      // Reconcile advisories so any open lotReferences advisory rows get resolved.
-      try {
-        await reconcileAdvisories({ devisId }, remainingWarnings);
-      } catch (err) {
-        console.warn("[Assign From Catalog] Advisory reconciliation failed:", err);
-      }
     }
     res.json({ lot });
   },

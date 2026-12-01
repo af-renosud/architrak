@@ -1,6 +1,7 @@
 import express, { Router } from "express";
 import { z } from "zod";
 import { storage } from "../storage";
+import { assignDevisToCatalogLot } from "../services/devis-lot-assignment.service";
 import { contextGenerationStatus, startContextGeneration, generateEmptyLineContext } from "../services/quotation-context-generation";
 import { ContextResearchError } from "../services/quotation-context-research";
 import { requireAuth } from "../auth/middleware";
@@ -1144,6 +1145,13 @@ router.patch(
       ? await storage.updateDevis(id, normalizeDevisText(patchBody), before.signOffStage)
       : await storage.updateDevis(id, normalizeDevisText(patchBody));
     if (!d) return res.status(409).json({ message: "Quotation changed. Refresh before editing its workflow stage." });
+    // The lot chosen as the first part of the devis code is the same master-list
+    // lot the certificate needs, so it fills the lot assignment too.
+    let saved = d;
+    if (lotCodePart?.lotCatalogId != null) {
+      const lot = await assignDevisToCatalogLot(d, lotCodePart.lotRefText);
+      if (lot) saved = (await storage.getDevis(id)) ?? d;
+    }
     // Lifecycle-bound auto-revoke: if this edit lowered the contracted HT
     // (or otherwise pushed the devis to fully-invoiced), retire the active
     // contractor portal token now. Cheap no-op when the predicate doesn't
@@ -1187,7 +1195,7 @@ router.patch(
         }
       }
     }
-    res.json(d);
+    res.json(saved);
   },
 );
 
@@ -1457,11 +1465,11 @@ router.post(
         }
       }
 
-      // Defense-in-depth: the confirm path must never mutate lot assignment
-      // or lot descriptions. lotId is only set via the assign-from-catalog
-      // flow (server/routes/lot-catalog.ts). The confirm schema already
-      // rejects unknown fields like `lotId`, but we strip any leakage here
-      // as a hard guard.
+      // Defense-in-depth: the confirm update itself must never mutate lot
+      // assignment or lot descriptions. lotId is only set from an explicit
+      // master-list choice (assignDevisToCatalogLot), after confirmation.
+      // The confirm schema already rejects unknown fields like `lotId`, but
+      // we strip any leakage here as a hard guard.
       delete (updates as Record<string, unknown>).lotId;
 
       const { devis: updated, inserted } = await confirmDevisAndMirror(
@@ -1489,10 +1497,17 @@ router.post(
       if (updated && inserted.length > 0) {
         await assignTagsForInsertedItems(inserted);
       }
+      let confirmed = updated;
+      if (updated && corrections.lotCode?.lotCatalogId != null) {
+        // Architect picked the master-list lot in the devis-code composer:
+        // same explicit choice as the lot assignment control.
+        const lot = await assignDevisToCatalogLot(updated, corrections.lotCode.lotRefText);
+        if (lot) confirmed = (await storage.getDevis(updated.id)) ?? updated;
+      }
       if (updated) {
         triggerDevisTranslation(updated.id);
       }
-      res.json(updated);
+      res.json(confirmed);
     } catch (err: unknown) {
       if (err instanceof DevisConfirmGuardError) {
         return res.status(err.status).json({ message: err.message, code: err.code });
