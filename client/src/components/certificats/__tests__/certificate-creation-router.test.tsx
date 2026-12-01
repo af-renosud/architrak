@@ -55,8 +55,15 @@ function resolve(over: {
 
 describe("resolveCertificateCreationOptions", () => {
   it("offers the pending deposit when it has no live deposit certificate", () => {
-    const options = resolve({ devis: { acompteState: "pending", acomptePercent: "30" } });
-    expect(options.deposit).toEqual({ label: "Deposit 30%" });
+    const options = resolve({
+      devis: { acompteState: "pending", acomptePercent: "30", amountHt: "10000.00" },
+    });
+    // Percentage and resolved HT amount together, never just the percentage.
+    expect(options.deposit?.label).toMatch(/^Deposit 30% · 3[\s\u00a0\u202f]000,00 € HT$/);
+    const stored = resolve({
+      devis: { acompteState: "pending", acomptePercent: "30", acompteAmountHt: "2500.00" },
+    });
+    expect(stored.deposit?.label).toMatch(/^Deposit 30% · 2[\s\u00a0\u202f]500,00 € HT$/);
     expect(options.goStraightToInvoices).toBe(false);
   });
 

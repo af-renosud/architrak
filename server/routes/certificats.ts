@@ -431,6 +431,17 @@ const createCertificatBodySchema = insertCertificatSchema
     status: clientCreatableStatus.default("draft"),
   })
   .superRefine((value, ctx) => {
+    // Task #874 — a period entry chains onto the prior certificat. Only the
+    // quotation-context path reads that prior under the progress-chain lock
+    // in the same transaction as the insert, so period entries require it.
+    if (value.totalWorksEntry === "period" && value.contextDevisId == null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["contextDevisId"],
+        message:
+          "Sélectionnez le devis signé pour saisir les travaux de la période.",
+      });
+    }
     const hasLegacyHt = value.totalWorksHt !== undefined;
     const hasAutomaticAmount =
       value.totalWorksAmount !== undefined ||
@@ -613,7 +624,14 @@ const manualPreviewBodySchema = z
     previousPayments: certificatAmount.optional(),
     ...deductionOverrideShape,
   })
-  .strict();
+  .strict()
+  .refine(
+    (value) => value.totalWorksEntry !== "period" || value.contextDevisId != null,
+    {
+      path: ["contextDevisId"],
+      message: "Sélectionnez le devis signé pour saisir les travaux de la période.",
+    },
+  );
 
 // Cross-project list of sendable certificats lacking delivery evidence.
 // Legacy status='sent' rows remain recoverable when no successful email exists.
@@ -1117,24 +1135,19 @@ router.post(
             marche,
           },
         });
-        const prior =
-          totalWorksEntry === "period"
-            ? await resolvePriorProgressBasis(projectId, body.contractorId, body.dateIssued, { requireDate: true })
-            : null;
+        // Period entries are refused here by the request schema: chaining
+        // onto a prior is only safe under the quotation-context lock above.
         const works = resolveWorksAmounts(
           { totalWorksHt, totalWorksAmount, totalWorksAmountBasis },
           tvaDecision,
-          prior,
+          null,
         );
-        const previousPayments =
-          body.previousPayments ??
-          (prior ? prior.priorNetCertifiedHt.toFixed(2) : undefined);
         const deductions = await resolveCertificatDeductions({
           projectId,
           contractorId: body.contractorId,
           totalWorksHt: works.amountHt.toFixed(2),
           pvMvAdjustment: body.pvMvAdjustment,
-          previousPayments,
+          previousPayments: body.previousPayments,
           retenueOverride,
           prorataOverride,
           isSolde,
@@ -1150,7 +1163,7 @@ router.post(
           : { retenueReleaseReason: null, retenueReleaseDate: null };
         const created = await storage.createCertificat({
           ...body,
-          ...(previousPayments !== undefined ? { previousPayments } : {}),
+          ...(body.previousPayments !== undefined ? { previousPayments: body.previousPayments } : {}),
           totalWorksHt: works.amountHt.toFixed(2),
           ...deductions,
           tvaEvidenceKind: "configuration",

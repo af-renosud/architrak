@@ -37,17 +37,31 @@ export interface CertificateCreationOptions {
   goStraightToInvoices: boolean;
 }
 
-export function depositLabel(devis: Pick<Devis, "acomptePercent" | "acompteAmountHt">): string {
-  if (devis.acomptePercent) {
-    return `Deposit ${Number(devis.acomptePercent).toLocaleString("fr-FR")}%`;
+/**
+ * The deposit is shown as both its percentage and its resolved HT amount so
+ * it can never be mistaken for the value of the whole quotation.
+ */
+export function depositLabel(
+  devis: Pick<Devis, "acomptePercent" | "acompteAmountHt" | "amountHt">,
+): string {
+  const percent = devis.acomptePercent ? Number(devis.acomptePercent) : null;
+  const amountHt =
+    devis.acompteAmountHt != null
+      ? Number(devis.acompteAmountHt)
+      : percent != null && devis.amountHt
+        ? Math.round(Number(devis.amountHt) * percent) / 100
+        : null;
+  const parts: string[] = [];
+  if (percent != null) parts.push(`${percent.toLocaleString("fr-FR")}%`);
+  if (amountHt != null && Number.isFinite(amountHt)) {
+    parts.push(
+      `${amountHt.toLocaleString("fr-FR", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })} € HT`,
+    );
   }
-  if (devis.acompteAmountHt) {
-    return `Deposit ${Number(devis.acompteAmountHt).toLocaleString("fr-FR", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })} € HT`;
-  }
-  return "Deposit";
+  return parts.length ? `Deposit ${parts.join(" · ")}` : "Deposit";
 }
 
 export function resolveCertificateCreationOptions(input: {

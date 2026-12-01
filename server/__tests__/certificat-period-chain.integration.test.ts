@@ -211,6 +211,45 @@ describe("Task #874 — period-entry chain", () => {
     expect(rows).toHaveLength(1);
   });
 
+  it("refuses a period entry without a quotation, so concurrent requests cannot fork the chain", async () => {
+    await clearCerts();
+    const first = await post(`/api/projects/${projectId}/certificats`, periodBody("1000.00", "2026-10-01"));
+    expect(first.status).toBe(201);
+    const { contextDevisId: _omit, ...contextless } = periodBody("1000.00", "2026-11-01");
+    const { contextDevisId: _omitPreview, ...contextlessPreview } = previewBody("1000.00");
+    const [a, b, preview] = await Promise.all([
+      post(`/api/projects/${projectId}/certificats`, contextless),
+      post(`/api/projects/${projectId}/certificats`, contextless),
+      post(`/api/projects/${projectId}/certificats/manual-preview`, contextlessPreview),
+    ]);
+    for (const response of [a, b, preview]) {
+      expect(response.status).toBe(400);
+      expect(
+        (response.body.issues as Array<{ path: string }>).some((issue) => issue.path === "contextDevisId"),
+      ).toBe(true);
+    }
+    const rows = await db.select({ id: certificats.id }).from(certificats).where(eq(certificats.projectId, projectId));
+    expect(rows).toHaveLength(1);
+  });
+
+  it("chains two concurrent quotation-context period entries one after the other", async () => {
+    await clearCerts();
+    const [a, b] = await Promise.all([
+      post(`/api/projects/${projectId}/certificats`, periodBody("1000.00", "2026-10-01")),
+      post(`/api/projects/${projectId}/certificats`, periodBody("1000.00", "2026-10-01")),
+    ]);
+    expect(a.status).toBe(201);
+    expect(b.status).toBe(201);
+    const [earlier, later] = [a.body, b.body].sort((x, y) => x.id - y.id);
+    expect(earlier.totalWorksHt).toBe("1000.00");
+    expect(earlier.periodAcompteRecoupment).toBe("200.00");
+    expect(later.totalWorksHt).toBe("2000.00");
+    // The €200 deposit is recovered once across both certificats.
+    expect(later.periodAcompteRecoupment).toBe("0.00");
+    expect(later.previousPayments).toBe("950.00");
+    expect(later.netToPayHt).toBe("950.00");
+  });
+
   it("refuses to chain onto an undated prior instead of silently skipping it", async () => {
     await clearCerts();
     const dated = await post(`/api/projects/${projectId}/certificats`, periodBody("1000.00", "2026-10-01"));
