@@ -37,6 +37,7 @@ import { InvoiceRequestResolutionDialog } from "./InvoiceRequestResolutionDialog
 import { InvoiceRequestResolutionHistory } from "./InvoiceRequestResolutionHistory";
 import { LinkExistingCertificateDialog } from "./LinkExistingCertificateDialog";
 import { openPendingTab, showPdfInTab } from "@/lib/pdf-blob-tab";
+import { DocumentNotesButton, useDocumentNoteCounts } from "@/components/documents/DocumentNotes";
 
 // Task #413 — fetch a generated PDF (slow: rendered on demand) and open it in
 // a new tab, keeping a spinner on the button while it generates.
@@ -524,6 +525,7 @@ interface FacturesTabProps {
 export function FacturesTab({ projectId, contractors, isArchived = false, onGoToIntake, initialExpandedInvoiceId = null }: FacturesTabProps) {
   const { toast } = useToast();
   const { download: downloadPdf, pendingKey: pdfPendingKey } = usePdfDownload();
+  const { data: noteCounts } = useDocumentNoteCounts(projectId);
   const [expandedInvoice, setExpandedInvoice] = useState<number | null>(null);
   const [pdfInvoice, setPdfInvoice] = useState<Invoice | null>(null);
   const closeInvoicePdf = useCallback(() => setPdfInvoice(null), []);
@@ -806,6 +808,15 @@ export function FacturesTab({ projectId, contractors, isArchived = false, onGoTo
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-[16px] font-black text-[#0B2545] tracking-tight" data-testid={`text-facture-number-${inv.id}`}>
                             Facture #{inv.invoiceNumber}
+                          </span>
+                          <span onClick={(event) => event.stopPropagation()}>
+                            <DocumentNotesButton
+                              kind="invoice"
+                              subjectId={inv.id}
+                              projectId={projectId}
+                              title={`Facture #${inv.invoiceNumber}`}
+                              count={noteCounts?.invoices[inv.id] ?? 0}
+                            />
                           </span>
                         </div>
                         <p className="text-[12px] text-foreground mt-0.5 truncate">

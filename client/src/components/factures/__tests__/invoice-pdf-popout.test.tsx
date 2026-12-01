@@ -8,6 +8,7 @@ import { projectScopedKey, queryClient } from "@/lib/queryClient";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import type { Invoice } from "@shared/schema";
 
+vi.mock("@/components/documents/DocumentNotes", () => ({ DocumentNotesButton: () => null, useDocumentNoteCounts: () => ({ data: undefined }) }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock("@/components/advisories/AdvisoriesList", () => ({ AdvisoriesList: () => null, AdvisoryBadge: () => null }));
 // History is independent of PDF viewing and has its own request-safety coverage.

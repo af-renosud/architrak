@@ -104,6 +104,7 @@ import { DuplicateExtractionHistory } from "@/components/devis/DuplicateExtracti
 import { ClientSealedCopies, type ClientCopySummary } from "@/components/devis/ClientSealedCopies";
 import { commitmentLabel, type FinancialSummary as ProjectFinancialSummary } from "@/lib/financial-summary";
 import { unappliedExtractedDeposit } from "@shared/deposit-terms";
+import { DocumentNotesButton, useDocumentNoteCounts } from "@/components/documents/DocumentNotes";
 
 export type LotCodeValue = {
   lotCatalogId: number | null;
@@ -1077,6 +1078,7 @@ function ReadinessStrip({ d, r, onOpen }: { d: Devis; r: DevisReadiness; onOpen:
 }
 
 function DevisRow({ d, projectId, contractors, lots, isArchived, expanded, openChecks, readiness, onToggle, onEditRefs, onReviewDraft, onGoToIntake, onCreateCertificat, sameRefPeer, bulkSelection, nextActions, onExpandForAction, replacementHistory }: DevisRowProps) {
+  const { data: noteCounts } = useDocumentNoteCounts(projectId);
   const { toast } = useToast();
   const [invoiceOpen, setInvoiceOpen] = useState(false);
   const [avenantOpen, setAvenantOpen] = useState(false);
@@ -1189,16 +1191,6 @@ function DevisRow({ d, projectId, contractors, lots, isArchived, expanded, openC
                   inactive={isVoid || isReplaced}
                   isSigned={d.signOffStage === "client_signed_off" || d.archisignEnvelopeStatus === "signed"
                     || d.status === "signed" || (d.signedOffVia === "manual_upload" && !!d.manualSignoffAt)} />
-                {d.notes && (
-                  <span
-                    className="inline-flex items-center gap-0.5 rounded bg-amber-100 dark:bg-amber-900/40 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-widest text-amber-700 dark:text-amber-400"
-                    title={d.notes}
-                    data-testid={`badge-devis-notes-${d.id}`}
-                  >
-                    <MessageSquare size={9} />
-                    Note
-                  </span>
-                )}
               </div>
               <p className="text-[12px] text-foreground mt-0.5 truncate">{d.descriptionFr}</p>
               <span className="text-[10px] text-muted-foreground">
@@ -1208,8 +1200,18 @@ function DevisRow({ d, projectId, contractors, lots, isArchived, expanded, openC
             </div>
           </div>
           <div className="ml-[4.625rem] sm:ml-0 sm:col-start-2 sm:row-start-1 sm:min-w-[10rem] sm:pl-4 sm:border-l-2 border-[#0B2545]/20 sm:text-right tabular-nums">
-            <div className="text-[18px] font-black tracking-tight leading-none text-[#0B2545]" data-testid={`text-devis-ttc-${d.id}`}>
-              {quotationAmountsUnavailable(d) ? <span className="text-sm">Figures unavailable</span> : <Amount value={parseFloat(d.amountTtc)} denomination="TTC" />}
+            <div className="flex items-center gap-3 sm:justify-end">
+              <DocumentNotesButton
+                kind="devis"
+                subjectId={d.id}
+                projectId={projectId}
+                title={`${d.devisCode}${d.devisNumber ? ` · N° ${d.devisNumber}` : ""}`}
+                count={noteCounts?.devis[d.id] ?? 0}
+                legacyNote={d.notes}
+              />
+              <div className="text-[18px] font-black tracking-tight leading-none text-[#0B2545]" data-testid={`text-devis-ttc-${d.id}`}>
+                {quotationAmountsUnavailable(d) ? <span className="text-sm">Figures unavailable</span> : <Amount value={parseFloat(d.amountTtc)} denomination="TTC" />}
+              </div>
             </div>
             <span className="text-[10px] text-muted-foreground" data-testid={`text-devis-ht-${d.id}`}>
               {quotationAmountsUnavailable(d) ? "Re-extract or review the original PDF" : <Amount value={parseFloat(d.amountHt)} denomination="HT" />}

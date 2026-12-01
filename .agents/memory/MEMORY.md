@@ -96,3 +96,4 @@
 - [Lot subtotal check](lot-subtotal-check.md) — AI-read quotations: model reports printed subtotals + line sections; server resolves/compares; decoder strips unknown model fields.
 - [Agreed worksheet sharing](worksheet-agreement.md) — client sees sealed English copy only; revision request snapshots agreed lines; comparison uses that snapshot.
 - [Guided certificate creation](guided-certificate-creation.md) — invoice-first, reasoned manual exception; carry prior deposit recovery forward; period chain needs dated, non-backdated certs.
+- [Document running notes](document-notes.md) — per-devis/invoice internal thread, append-only, author-only withdraw; never client/contractor-facing.

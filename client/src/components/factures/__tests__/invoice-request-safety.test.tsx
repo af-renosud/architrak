@@ -9,6 +9,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { invoiceRequestConflict } from "@shared/invoice-request-guard";
 import type { Invoice } from "@shared/schema";
 
+vi.mock("@/components/documents/DocumentNotes", () => ({ DocumentNotesButton: () => null, useDocumentNoteCounts: () => ({ data: undefined }) }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: vi.fn() }) }));
 vi.mock("@/components/advisories/AdvisoriesList", () => ({ AdvisoriesList: () => null, AdvisoryBadge: () => null }));
 

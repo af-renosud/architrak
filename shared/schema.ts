@@ -4829,3 +4829,27 @@ export const quotationCheckAiRuns = pgTable("quotation_check_ai_runs", {
   index("quotation_check_ai_runs_devis_idx").on(table.devisId, table.id),
   check("quotation_check_ai_runs_status_check", sql`${table.status} IN ('succeeded','failed')`),
 ]);
+
+/**
+ * Running internal notes on an uploaded quotation or invoice: who wrote what,
+ * when. Append-only for content; an author may withdraw their own note, which
+ * keeps the row (deleted_at) so the thread stays honest. Internal only —
+ * never shown on client or contractor surfaces.
+ */
+export const documentNotes = pgTable("document_notes", {
+  id: serial("id").primaryKey(),
+  projectId: integer("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+  devisId: integer("devis_id").references(() => devis.id, { onDelete: "cascade" }),
+  invoiceId: integer("invoice_id").references(() => invoices.id, { onDelete: "cascade" }),
+  body: text("body").notNull(),
+  authorUserId: integer("author_user_id").notNull().references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).default(sql`now()`).notNull(),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+}, (table) => [
+  index("document_notes_devis_idx").on(table.devisId, table.id),
+  index("document_notes_invoice_idx").on(table.invoiceId, table.id),
+  index("document_notes_project_idx").on(table.projectId),
+  check("document_notes_one_subject", sql`num_nonnulls(${table.devisId}, ${table.invoiceId}) = 1`),
+  check("document_notes_body_length", sql`char_length(btrim(${table.body})) BETWEEN 1 AND 5000`),
+]);
+export type DocumentNote = typeof documentNotes.$inferSelect;

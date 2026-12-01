@@ -70,6 +70,14 @@ export interface MigrationArtifact {
  * migration. Set the flag on every new data-only DML backfill.
  */
 export const MIGRATION_ARTIFACTS: readonly MigrationArtifact[] = [
+  { tag: "0162_document_notes", artifact: { kind: "all", artifacts: [
+    { kind: "table", table: "document_notes" },
+    { kind: "constraint", table: "document_notes", constraint: "document_notes_one_subject" },
+    { kind: "constraint", table: "document_notes", constraint: "document_notes_body_length" },
+    { kind: "constraint", table: "document_notes", constraint: "document_notes_devis_id_devis_id_fk" },
+    { kind: "constraint", table: "document_notes", constraint: "document_notes_invoice_id_invoices_id_fk" },
+    { kind: "constraint", table: "document_notes", constraint: "document_notes_author_user_id_users_id_fk" },
+  ] } },
   { tag: "0161_backfill_extracted_deposit_terms", artifact: { kind: "data_only", reason: "one-shot repair setting deposit terms read from the quotation PDF on four guarded production quotations — no schema change", rerunnable: true } },
   { tag: "0160_certificat_manual_exception_reason", artifact: { kind: "all", artifacts: [
     { kind: "column", table: "certificats", column: "manual_exception_reason" },
