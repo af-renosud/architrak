@@ -46,3 +46,31 @@ mtime_ms = 1793714466957
 storage_uri = "gcs://replit-rams-assets-spock/rams/assets/repl:6ecf2382-e4c9-46e0-8dfc-a7534763e03f/883a97ef-2a52-4e67-ab29-4b97ef8654f5/c653e47c-a539-4b30-9500-43d14d631ae8"
 storage_version_token = "1793714477779886"
 content_type = "application/pdf"
+
+[[outputs]]
+id = "Y9ot7iQJaOqHX0TTSXfvG"
+uri = "file://generated-artifacts/certificat-preview-acompte.pdf"
+type = "pdf"
+title = "Certificat preview — Acompte"
+description = "Sample deposit certificat rendered by the real generator (DocRaptor test mode)."
+logical_id = "e0c14b26-63c5-4501-a933-f87cb6687196"
+content_hash = "sha256:5eebaa674817847fad4d640b584820b74e93534c425b995f5576461ca6092528"
+size = 115354
+mtime_ms = 1796138456333
+storage_uri = "gcs://replit-rams-assets-spock/rams/assets/repl:6ecf2382-e4c9-46e0-8dfc-a7534763e03f/e0c14b26-63c5-4501-a933-f87cb6687196/359f055b-4369-42c7-8da4-a4ea36203fca"
+storage_version_token = "1796138475404658"
+content_type = "application/pdf"
+
+[[outputs]]
+id = "SKtg4qpYKnNCqOMPtqLFW"
+uri = "file://generated-artifacts/certificat-preview-progress.pdf"
+type = "pdf"
+title = "Certificat preview — Progress"
+description = "Sample progress certificat with retention breakdown (DocRaptor test mode)."
+logical_id = "650ca7f3-297c-4ecc-a310-1da94bf15546"
+content_hash = "sha256:ef79146492ab50599b77920acb564f6273c2cb4b8fe8cd408ea7016ea88c6a7b"
+size = 116410
+mtime_ms = 1796138456356
+storage_uri = "gcs://replit-rams-assets-spock/rams/assets/repl:6ecf2382-e4c9-46e0-8dfc-a7534763e03f/650ca7f3-297c-4ecc-a310-1da94bf15546/5fee98b9-dd09-448c-8fc7-1d2fd22ff136"
+storage_version_token = "1796138476106829"
+content_type = "application/pdf"

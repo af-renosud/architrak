@@ -1,19 +1,12 @@
 import { describe, it, expect, vi, beforeAll } from "vitest";
 
 /**
- * Task #536 — Confirm the certificat PDF preview renders correctly for an
- * acompte certificat after the Task #535 reorder (parties → works →
- * financials → amount-in-words → banking → footers).
+ * Approved three-page certificat layout — payment instruction first, then
+ * Appendix A (contractor record) and Appendix B (whole project).
  *
- * We call `buildCertificatPreviewHtml({ isAcompte: true })` which uses the
- * same stub data as the regular preview but sets `isAcompte: true` and
- * `acompteDevisId` on the sample certificat.  Storage logo loading is
- * swallowed by loadLogoAsBase64's own try/catch so the test works
- * without a live DB.
+ * `buildCertificatPreviewHtml` renders the same builder as real issuance from
+ * stub data, so the test is hermetic (logo loading is mocked out).
  */
-
-// loadLogoAsBase64 calls storage.getTemplateAssetByType; mock it out so the
-// test is fully hermetic.
 vi.mock("../../storage", () => ({
   storage: {
     getTemplateAssetByType: vi.fn().mockResolvedValue(null),
@@ -22,130 +15,105 @@ vi.mock("../../storage", () => ({
 
 import { buildCertificatPreviewHtml } from "../certificat-generator";
 
-describe("certificat preview — acompte variant (post-#535 reorder)", () => {
-  let html: string;
+function between(html: string, start: string, end: string): string {
+  const s = html.indexOf(start);
+  const e = html.indexOf(end, s + 1);
+  expect(s).toBeGreaterThanOrEqual(0);
+  expect(e).toBeGreaterThan(s);
+  return html.slice(s, e);
+}
 
-  // Render once; all assertions share the same output.
+describe("certificat preview — acompte (approved layout)", () => {
+  let html: string;
   beforeAll(async () => {
     html = await buildCertificatPreviewHtml({ isAcompte: true });
   });
 
-  // ── structural order ────────────────────────────────────────────────────
-  // Required sequence: parties → works → financials → amount-in-words →
-  //                    banking → explain → footer
-
-  it("parties-grid appears before works-table", () => {
-    const partiesPos = html.indexOf('class="parties-grid"');
-    const worksPos = html.indexOf('class="works-table"');
-    expect(partiesPos).toBeGreaterThanOrEqual(0);
-    expect(worksPos).toBeGreaterThanOrEqual(0);
-    expect(partiesPos).toBeLessThan(worksPos);
+  it("orders page 1 as hero → amount in words → calculation → banking → notices → authority, then appendices", () => {
+    const order = [
+      'class="payment-hero"',
+      'class="payment-amount-words"',
+      'class="calc"',
+      'class="banking-card"',
+      'class="explain-section"',
+      'class="doc-footer"',
+      'class="page page-appendix-a"',
+      'class="page page-appendix-b"',
+    ].map((m) => html.indexOf(m));
+    order.forEach((p) => expect(p).toBeGreaterThanOrEqual(0));
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
   });
 
-  it("works-table appears before cert-grid (financials)", () => {
-    const worksPos = html.indexOf('class="works-table"');
-    const certGridPos = html.indexOf('class="cert-grid"');
-    expect(worksPos).toBeGreaterThanOrEqual(0);
-    expect(certGridPos).toBeGreaterThanOrEqual(0);
-    expect(worksPos).toBeLessThan(certGridPos);
+  it("keeps IBAN and BIC in red", () => {
+    expect(html.match(/\.banking-key-iban\s+\.banking-key-value\s*\{([^}]*)\}/)![1]).toContain("#B23A48");
+    expect(html.match(/\.banking-key-bic\s+\.banking-key-value\s*\{([^}]*)\}/)![1]).toContain("#B23A48");
+    const bank = between(html, 'class="banking-card"', 'class="explain-section"');
+    expect(bank).toContain("FR76");
+    expect(bank).toContain("BNPAFRPP");
   });
 
-  it("cert-grid appears before amount-in-words", () => {
-    const certGridPos = html.indexOf('class="cert-grid"');
-    const amountWordsPos = html.indexOf('class="payment-amount-words"');
-    expect(certGridPos).toBeGreaterThanOrEqual(0);
-    expect(amountWordsPos).toBeGreaterThanOrEqual(0);
-    expect(certGridPos).toBeLessThan(amountWordsPos);
-  });
-
-  it("amount-in-words appears before banking-card", () => {
-    const amountWordsPos = html.indexOf('class="payment-amount-words"');
-    const bankingPos = html.indexOf('class="banking-card"');
-    expect(amountWordsPos).toBeGreaterThanOrEqual(0);
-    expect(bankingPos).toBeGreaterThanOrEqual(0);
-    expect(amountWordsPos).toBeLessThan(bankingPos);
-  });
-
-  it("banking-card appears before explain-section", () => {
-    const bankingPos = html.indexOf('class="banking-card"');
-    const explainPos = html.indexOf('class="explain-section"');
-    expect(bankingPos).toBeGreaterThanOrEqual(0);
-    expect(explainPos).toBeGreaterThanOrEqual(0);
-    expect(bankingPos).toBeLessThan(explainPos);
-  });
-
-  it("explain-section appears before doc-footer", () => {
-    const explainPos = html.indexOf('class="explain-section"');
-    const footerPos = html.indexOf('class="doc-footer"');
-    expect(explainPos).toBeGreaterThanOrEqual(0);
-    expect(footerPos).toBeGreaterThanOrEqual(0);
-    expect(explainPos).toBeLessThan(footerPos);
-  });
-
-  // ── IBAN / BIC rendered in red: CSS rule-block scoped assertions ────────
-
-  it("IBAN value CSS rule block specifically sets color to #B23A48", () => {
-    // The style block contains:
-    //   .banking-key-iban .banking-key-value { ... color: #B23A48; ... }
-    // Extract just that rule block and assert the colour is present there.
-    const ibanRuleMatch = html.match(
-      /\.banking-key-iban\s+\.banking-key-value\s*\{([^}]*)\}/
-    );
-    expect(ibanRuleMatch).not.toBeNull();
-    expect(ibanRuleMatch![1]).toContain("#B23A48");
-  });
-
-  it("BIC value CSS rule block specifically sets color to #B23A48", () => {
-    const bicRuleMatch = html.match(
-      /\.banking-key-bic\s+\.banking-key-value\s*\{([^}]*)\}/
-    );
-    expect(bicRuleMatch).not.toBeNull();
-    expect(bicRuleMatch![1]).toContain("#B23A48");
-  });
-
-  it("IBAN printed value (FR76…) is rendered inside the banking-card block", () => {
-    // Sample contractor: IBAN FR7630006000011234567890189 → grouped "FR76 3000 …"
-    const bankingStart = html.indexOf('class="banking-card"');
-    const bankingEnd = html.indexOf('class="explain-section"');
-    expect(bankingStart).toBeGreaterThanOrEqual(0);
-    expect(bankingEnd).toBeGreaterThan(bankingStart);
-    const bankingBlock = html.slice(bankingStart, bankingEnd);
-    expect(bankingBlock).toContain("FR76");
-  });
-
-  it("BIC value (BNPAFRPP) is rendered inside the banking-card block", () => {
-    const bankingStart = html.indexOf('class="banking-card"');
-    const bankingEnd = html.indexOf('class="explain-section"');
-    const bankingBlock = html.slice(bankingStart, bankingEnd);
-    expect(bankingBlock).toContain("BNPAFRPP");
-  });
-
-  // ── acompte-specific content ────────────────────────────────────────────
-
-  it("header labels the document as an acompte", () => {
+  it("names the deposit and proves its percentage", () => {
     expect(html).toContain("Certificat de Paiement \u2014 Acompte");
-    expect(html).toContain("Opening / Deposit Payment");
+    expect(html).toContain("Payment instruction \u00B7 Opening deposit");
+    expect(html).toContain("30&nbsp;% \u00D7 24\u202f500,00 \u20AC HT = 7\u202f350,00 \u20AC HT.");
+    expect(html).toContain("Retenue de Garantie \u00B7 not withheld on an Acompte");
+    expect(html).toContain("deducted from the next Certificat de Paiement for DEV-2026-014");
   });
 
-  it("explain section shows the acompte card with deposit-recovery text", () => {
-    expect(html).toContain("Acompte (opening / deposit payment)");
-    expect(html).toContain("deducted from the next certificat");
-  });
-
-  it("explain section omits the Retenue de Garantie card", () => {
+  it("omits the progress-certificat retention and prorata notices", () => {
     expect(html).not.toContain("Retenue de Garantie (retention)");
-  });
-
-  it("explain section omits the Compte Prorata card", () => {
     expect(html).not.toContain("Compte Prorata (shared site costs)");
   });
 
-  // ── sanity: non-acompte preview is unchanged ────────────────────────────
+  it("keeps the unsigned Devis out of the signed contract total", () => {
+    const a1 = between(html, "Signed Devis \u2014 contracted works only", "Certificates issued");
+    expect(a1).not.toContain("DEV-2026-019");
+    expect(a1).toContain("Total signed contract");
+    expect(a1).toContain("24\u202f500,00");
+    const pending = between(html, 'class="pending-box"', 'class="page page-appendix-b"');
+    expect(pending).toContain("DEV-2026-019");
+    expect(pending).toContain("Not signed");
+  });
 
-  it("non-acompte preview still shows retenue and prorata cards", async () => {
-    const regularHtml = await buildCertificatPreviewHtml();
-    expect(regularHtml).toContain("Retenue de Garantie (retention)");
-    expect(regularHtml).toContain("Compte Prorata (shared site costs)");
-    expect(regularHtml).not.toContain("Certificat de Paiement \u2014 Acompte");
+  it("dates the current certificate with its own issue date", () => {
+    const a2 = between(html, "Certificates issued", "Invoice records");
+    const d = new Date();
+    const expected = new Date(d.getFullYear(), d.getMonth(), 15).toLocaleDateString("fr-FR");
+    expect(a2).toContain(`CP-2026-007 \u00B7 ${expected}`);
+  });
+
+  it("shows historical works and never doubles the euro sign", () => {
+    expect(html).toContain("Historical works \u2014 completed outside ArchiTrak");
+    expect(html).toContain("Combined project cost");
+    expect(html).not.toMatch(/€\s*€/);
+  });
+
+  it("labels each page in the footer", () => {
+    expect(html).toMatch(/@page appendixA \{[^]*?Contractor context · Not a payment request/);
+    expect(html).toMatch(/@page appendixB \{[^]*?Project context · Not a payment request/);
+  });
+});
+
+describe("certificat preview — progress certificat", () => {
+  it("shows the retention rate source, this-certificat holdback and cumulative", async () => {
+    const html = await buildCertificatPreviewHtml();
+    expect(html).toContain("Retenue de Garantie (retention)");
+    expect(html).toContain("Compte Prorata (shared site costs)");
+    expect(html).not.toContain("Certificat de Paiement \u2014 Acompte");
+    expect(html).toContain("Works certified to date HT (incl. PV/MV)");
+    const box = between(html, 'class="retention-box"', "</td>");
+    expect(box).toContain("Rate recorded on the marché: 5&nbsp;%");
+    expect(box).toContain("Held on this certificat</span><strong>625,00");
+    expect(box).toContain("Retained to date (cumulative)</span><strong>1\u202f125,00");
+    expect(html).not.toMatch(/€\s*€/);
+  });
+});
+
+describe("certificat preview — scope badge", () => {
+  it("marks the signed sample Devis as signed on page 1", async () => {
+    const html = await buildCertificatPreviewHtml({ isAcompte: true });
+    const scope = between(html, 'class="scope"', 'class="calc"');
+    expect(scope).toContain("Signed Devis");
+    expect(scope).not.toContain("Not signed");
   });
 });

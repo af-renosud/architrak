@@ -2,12 +2,26 @@ import { storage } from "../storage";
 import { uploadDocument, getDocumentBuffer } from "../storage/object-storage";
 import { convertHtmlToPdf } from "../services/docraptor";
 import { getProjectFinancialSummary } from "../services/financial-summary.service";
-import { externalOverviewFromSummary, externalWorksOverviewHtml } from "../services/external-works-reporting";
+import { externalOverviewFromSummary } from "../services/external-works-reporting";
 import type { ExternalCostOverview, ExternalCostRow } from "@shared/external-works";
-import { excludedCommitmentsHtml, type ExcludedCommitmentRow } from "../services/commitment-reporting";
+import type { ExcludedCommitmentRow } from "../services/commitment-reporting";
+import { quotationCommitmentStatus } from "@shared/quotation-commitment";
+import {
+  certificatCss,
+  paymentSummaryText,
+  renderAppendixA,
+  renderAppendixB,
+  renderPaymentPage,
+  renderProjectSummary,
+  type CommitmentState,
+  type ContractorRecordModel,
+  type PaymentPageModel,
+  type ProjectSummarySection,
+  type RetentionView,
+} from "./certificat-layout";
 import { roundCurrency } from "@shared/financial-utils";
 import { certificateAuthorisationSummary } from "../services/certificate-authorisation-summary";
-import type { Certificat, Project, Contractor, Devis, Lot, Invoice, Avenant } from "@shared/schema";
+import type { Certificat, Project, Contractor, Devis, Lot, Invoice } from "@shared/schema";
 import { formatLotDescription } from "@shared/lot-label";
 import { ibansMatch, normaliseIban } from "@shared/iban";
 import { assertSupplierPaymentReadiness } from "../services/supplier-payment-readiness.service";
@@ -125,80 +139,20 @@ export interface SupplierDirectPaymentPresentation {
   transferRef: string | null;
 }
 
-interface AvenantRow {
-  avenantNumber: string;
-  type: string;
-  descriptionFr: string;
-  descriptionUk: string | null;
-  amountHt: number;
-  amountTtc: number;
-}
-
-interface DevisAnnexeRow {
-  devisCode: string;
-  descriptionFr: string;
-  descriptionUk: string | null;
-  lotNumber: string;
-  lotDescriptionFr: string | null;
-  lotDescriptionUk: string | null;
-  originalHt: number;
-  originalTtc: number;
-  avenants: AvenantRow[];
-  pvTotalHt: number;
-  mvTotalHt: number;
-  adjustedHt: number;
-  adjustedTtc: number;
-}
-
-interface PreviousCertificatRow {
-  certificateRef: string;
-  dateIssued: string;
-  amountHt: number;
-  amountTtc: number;
-}
-
-interface ProjectSummaryRow {
-  devisCode: string;
-  description: string;
-  adjustedHt: number;
-  certifiedHt: number;
-  resteARealiser: number;
-}
-
-/** Whole-project signed contract values and issued contractor authorisations.
- * Invoice-based dashboard measures are not proof of issued authorisation. */
-interface ProjectSummarySection {
-  externalOverview?: ExternalCostOverview | null;
-  excludedRows?: ExcludedCommitmentRow[];
-  rows: ProjectSummaryRow[];
-  totalContractedHt: number;
-  totalContractedTtc: number;
-  totalCertifiedHt: number;
-  totalCertifiedTtc: number;
-  totalResteARealiser: number;
-  totalResteARealiserTtc: number;
-}
-
+/** Annexe inputs: the full contractor record (Appendix A) and the whole
+ * project (Appendix B). Signed and unsigned Devis are kept apart here so no
+ * unsigned value can reach a contract total. */
 interface AnnexeData {
-  projectName: string;
-  projectCode: string;
-  contractorName: string;
+  record: ContractorRecordModel;
   projectSummary: ProjectSummarySection;
-  devisRows: DevisAnnexeRow[];
-  previousCertificats: PreviousCertificatRow[];
-  previousCumulativeHt: number;
-  previousCumulativeTtc: number;
-  currentCertificatHt: number;
-  currentCertificatTtc: number;
-  cumulativeTotalHt: number;
-  cumulativeTotalTtc: number;
-  grandTotalOriginalHt: number;
-  grandTotalPvHt: number;
-  grandTotalMvHt: number;
-  grandTotalAdjustedHt: number;
-  grandTotalAdjustedTtc: number;
-  resteARealiserHt: number;
-  resteARealiserTtc: number;
+}
+
+/** Every live Devis of the contractor with its full invoice history, used to
+ * build the contractor record independently of the page-1 scope. */
+interface ContractorDevisEntry {
+  devis: Devis;
+  lot: Lot | null;
+  invoices: Invoice[];
 }
 
 interface CertificatPdfData {
@@ -216,6 +170,11 @@ interface CertificatPdfData {
    * rate is otherwise unprovable) — see buildRetenueExplainText. */
   retenuePercent: number;
   hasBankGuarantee: boolean;
+  /** A marché exists for this contractor: only then is a rate "recorded". */
+  hasMarche: boolean;
+  /** Cumulative retention on the latest prior progress certificat; null
+   * when the ordering basis (issue dates) is unavailable. */
+  priorCumulativeRetenue: number | null;
   /** Task #491 — acompte (opening/deposit) certificat: no supplier invoice,
    * no waterfall deductions; labelled distinctly and explained as a deposit
    * recovered in full on the next certificat. */
@@ -353,123 +312,124 @@ async function loadLogoAsBase64(assetType: string): Promise<string | null> {
   }
 }
 
-async function buildAnnexeData(
-  certificat: Certificat,
-  project: Project,
-  contractor: Contractor,
-  activeDevis: Devis[],
-): Promise<AnnexeData> {
-  // TVA-neutral: every monetary value (devis HT/TTC, avenant HT/TTC) is read
-  // from storage as the user/document set it. The TVA "rate" no longer
-  // exists as a stored column; per-row TVA is implicit in TTC − HT.
-  const devisRows: DevisAnnexeRow[] = await Promise.all(
-    activeDevis.map(async (d) => {
-      const lot = d.lotId ? await storage.getLot(d.lotId) : null;
-      const allAvenants = await storage.getAvenantsByDevis(d.id);
-      const approvedAvenants = allAvenants.filter((a) => a.status === "approved");
+function lotLabelOf(lot: Lot | null): string | null {
+  if (!lot) return null;
+  const desc = formatLotDescription(lot);
+  return `Lot ${lot.lotNumber}${desc ? ` ${desc}` : ""}`;
+}
 
-      const originalHt = roundCurrency(parseFloat(d.amountHt));
-      const originalTtc = roundCurrency(parseFloat(d.amountTtc));
+/** Signed state of a Devis — `shared/quotation-commitment.ts` is the authority. */
+function commitmentOf(d: Devis): CommitmentState {
+  return quotationCommitmentStatus(d);
+}
 
-      const avenantRows: AvenantRow[] = approvedAvenants.map((a) => ({
-        avenantNumber: a.avenantNumber || "—",
+async function buildAnnexeData(args: {
+  certificat: Certificat;
+  project: Project;
+  contractor: Contractor;
+  entries: ContractorDevisEntry[];
+  subjectDevisIds: Set<number>;
+  certifiedInvoiceIds: Set<number>;
+  currentLabel: string;
+  paymentSummary: string;
+}): Promise<AnnexeData> {
+  const { certificat, contractor, entries, subjectDevisIds, certifiedInvoiceIds } = args;
+  const isAcompte = certificat.acompteDevisId != null;
+  const signedEntries = entries.filter((e) => commitmentOf(e.devis) === "signed");
+  const pendingEntries = entries.filter((e) => commitmentOf(e.devis) === "unsigned");
+
+  // TVA-neutral: every monetary value is read as stored; per-row TVA is
+  // implicit in TTC − HT. Only approved Avenants adjust a signed value.
+  const signed = await Promise.all(signedEntries.map(async ({ devis: d, lot }) => {
+    const avenants = (await storage.getAvenantsByDevis(d.id)).filter((a) => a.status === "approved");
+    const delta = (type: string, key: "amountHt" | "amountTtc") =>
+      avenants.filter((a) => a.type === type).reduce((s, a) => s + parseFloat(a[key]), 0);
+    return {
+      devisCode: d.devisCode,
+      lotLabel: lotLabelOf(lot),
+      description: d.descriptionFr || d.descriptionUk || "\u2014",
+      avenants: avenants.map((a) => ({
+        number: a.avenantNumber || "\u2014",
         type: a.type,
-        descriptionFr: a.descriptionFr,
-        descriptionUk: a.descriptionUk ?? null,
+        description: a.descriptionUk || a.descriptionFr,
         amountHt: roundCurrency(parseFloat(a.amountHt)),
-        amountTtc: roundCurrency(parseFloat(a.amountTtc)),
-      }));
+      })),
+      adjustedHt: roundCurrency(parseFloat(d.amountHt) + delta("pv", "amountHt") - delta("mv", "amountHt")),
+      adjustedTtc: roundCurrency(parseFloat(d.amountTtc) + delta("pv", "amountTtc") - delta("mv", "amountTtc")),
+      isSubject: subjectDevisIds.has(d.id),
+    };
+  }));
+  signed.sort((x, y) => Number(y.isSubject) - Number(x.isSubject));
+  const signedTotalHt = roundCurrency(signed.reduce((s, r) => s + r.adjustedHt, 0));
+  const signedTotalTtc = roundCurrency(signed.reduce((s, r) => s + r.adjustedTtc, 0));
 
-      const pvTotalHt = roundCurrency(
-        avenantRows.filter((a) => a.type === "pv").reduce((s, a) => s + a.amountHt, 0)
-      );
-      const mvTotalHt = roundCurrency(
-        avenantRows.filter((a) => a.type === "mv").reduce((s, a) => s + a.amountHt, 0)
-      );
-      const pvTotalTtc = roundCurrency(
-        avenantRows.filter((a) => a.type === "pv").reduce((s, a) => s + a.amountTtc, 0)
-      );
-      const mvTotalTtc = roundCurrency(
-        avenantRows.filter((a) => a.type === "mv").reduce((s, a) => s + a.amountTtc, 0)
-      );
-      const adjustedHt = roundCurrency(originalHt + pvTotalHt - mvTotalHt);
-      const adjustedTtc = roundCurrency(originalTtc + pvTotalTtc - mvTotalTtc);
-
-      return {
-        devisCode: d.devisCode,
-        descriptionFr: d.descriptionFr || d.descriptionUk || "—",
-        descriptionUk: d.descriptionUk ?? null,
-        lotNumber: lot ? lot.lotNumber : "—",
-        lotDescriptionFr: lot?.descriptionFr ?? null,
-        lotDescriptionUk: lot?.descriptionUk ?? null,
-        originalHt,
-        originalTtc,
-        avenants: avenantRows,
-        pvTotalHt,
-        mvTotalHt,
-        adjustedHt,
-        adjustedTtc,
-      };
-    })
-  );
-
-  const allCertificats = await storage.getCertificatsByProjectAndContractor(
-    certificat.projectId,
-    certificat.contractorId
-  );
+  const allCertificats = await storage.getCertificatsByProjectAndContractor(certificat.projectId, certificat.contractorId);
   // Task #457 — superseded certificats were corrected by a reissue: keeping
-  // them in the previous-certificat rows would double-count the replaced
-  // payment in the annexe history and cumulative totals.
+  // them would double-count the replaced authorisation.
   const previousCerts = allCertificats.filter((c) =>
     c.id !== certificat.id && c.id !== certificat.reissuedFromCertificatId &&
+    (c.certificateTrack ?? "contractor_works") === "contractor_works" &&
     c.status !== "superseded" && c.issuedAt &&
     (!certificat.issuedAt || new Date(c.issuedAt) <= new Date(certificat.issuedAt)));
-
-  const previousCertificats: PreviousCertificatRow[] = previousCerts.map((c) => ({
+  const previousCertificats = previousCerts.map((c) => ({
     certificateRef: c.certificateRef,
     dateIssued: formatDateFr(c.dateIssued),
     amountHt: roundCurrency(parseFloat(c.netToPayHt)),
     amountTtc: roundCurrency(parseFloat(c.netToPayTtc)),
   }));
+  const currentHt = roundCurrency(parseFloat(certificat.netToPayHt));
+  const currentTtc = roundCurrency(parseFloat(certificat.netToPayTtc));
+  const authorisedHt = roundCurrency(previousCertificats.reduce((s, c) => s + c.amountHt, 0) + currentHt);
+  const authorisedTtc = roundCurrency(previousCertificats.reduce((s, c) => s + c.amountTtc, 0) + currentTtc);
 
-  const previousCumulativeHt = roundCurrency(
-    previousCertificats.reduce((s, c) => s + c.amountHt, 0)
-  );
-  const previousCumulativeTtc = roundCurrency(
-    previousCertificats.reduce((s, c) => s + c.amountTtc, 0)
-  );
+  const invoiceRecords = signedEntries
+    .map(({ devis: d, invoices }) => ({
+      devisCode: d.devisCode,
+      isSubject: subjectDevisIds.has(d.id),
+      preInvoiceAcompte: isAcompte && d.id === certificat.acompteDevisId,
+      invoices: invoices.map((inv) => ({
+        invoiceNumber: inv.invoiceNumber,
+        dateIssued: inv.dateIssued ? formatDateFr(inv.dateIssued) : null,
+        amountTtc: roundCurrency(parseFloat(inv.amountTtc)),
+        inThisCertificat: certifiedInvoiceIds.has(inv.id),
+      })),
+    }))
+    .sort((x, y) => Number(y.isSubject) - Number(x.isSubject));
 
-  const currentCertificatHt = roundCurrency(parseFloat(certificat.netToPayHt));
-  const currentCertificatTtc = roundCurrency(parseFloat(certificat.netToPayTtc));
+  const pending = pendingEntries.map(({ devis: d, lot, invoices }) => ({
+    devisCode: d.devisCode,
+    lotLabel: lotLabelOf(lot),
+    description: d.descriptionUk || d.descriptionFr || "\u2014",
+    amountHt: roundCurrency(parseFloat(d.amountHt)),
+    amountTtc: roundCurrency(parseFloat(d.amountTtc)),
+    invoicedTtc: roundCurrency(invoices.reduce((s, inv) => s + parseFloat(inv.amountTtc), 0)),
+  }));
 
-  const cumulativeTotalHt = roundCurrency(previousCumulativeHt + currentCertificatHt);
-  const cumulativeTotalTtc = roundCurrency(previousCumulativeTtc + currentCertificatTtc);
+  const record: ContractorRecordModel = {
+    certificateRef: certificat.certificateRef,
+    contractorName: contractor.name,
+    paymentSummary: args.paymentSummary,
+    signed,
+    signedTotalHt,
+    signedTotalTtc,
+    previousCertificats,
+    current: {
+      certificateRef: certificat.certificateRef,
+      dateIssued: formatDateFr(certificat.dateIssued),
+      label: args.currentLabel,
+      amountHt: currentHt,
+      amountTtc: currentTtc,
+    },
+    authorisedHt,
+    authorisedTtc,
+    remainingHt: roundCurrency(signedTotalHt - authorisedHt),
+    invoiceRecords,
+    pending,
+  };
 
-  const grandTotalOriginalHt = roundCurrency(devisRows.reduce((s, d) => s + d.originalHt, 0));
-  const grandTotalPvHt = roundCurrency(devisRows.reduce((s, d) => s + d.pvTotalHt, 0));
-  const grandTotalMvHt = roundCurrency(devisRows.reduce((s, d) => s + d.mvTotalHt, 0));
-  const grandTotalAdjustedHt = roundCurrency(devisRows.reduce((s, d) => s + d.adjustedHt, 0));
-  const grandTotalAdjustedTtc = roundCurrency(devisRows.reduce((s, d) => s + d.adjustedTtc, 0));
-
-  const resteARealiserHt = roundCurrency(grandTotalAdjustedHt - cumulativeTotalHt);
-  const resteARealiserTtc = roundCurrency(grandTotalAdjustedTtc - cumulativeTotalTtc);
-
-  // Obtain signed contract values from the shared financial summary.
-  // Issued authorisations below come from certificates, not invoice totals.
-  //
-  // INTENTIONAL DESIGN: this section is deliberately NOT scoped to the
-  // selected invoice set (activeDevis). The financial-summary annexe is
-  // labelled "position of the whole project" and is meant to give the
-  // recipient a full project view regardless of which factures are grouped
-  // in this certificat. The contractor-specific devis table above (devisRows)
-  // IS scoped to activeDevis — only selected devis codes appear there.
-  // The project summary table will therefore show devis codes that are absent
-  // from the works table; this is the correct behaviour.
-  //
+  // Whole project (Appendix B) — deliberately not scoped to this certificat.
   // Task #546 — the issuance render runs while this certificat is still
-  // `draft` (the seal flips status after the PDF commits), so an acompte
-  // certificat must be treated as issued here or its own whole-project
-  // table would show it as uncertified.
+  // `draft`, so it must be treated as issued for its own project table.
   const summaryResult = await getProjectFinancialSummary(certificat.projectId, {
     treatAsIssuedCertificatIds: [certificat.id],
   });
@@ -485,286 +445,58 @@ async function buildAnnexeData(
     devis: Array<{
       contractorId: number;
       devisCode: string;
-      descriptionFr: string | null;
-      descriptionUk: string | null;
-      status: string;
-      accountingState: string | null;
       commitmentEligible: boolean;
       commitmentStatus: string;
-      adjustedTtc: number;
-      certifiedTtc: number;
-      hasFinancialEvidence: boolean;
       adjustedHt: number;
-      certifiedHt: number;
-      resteARealiser: number;
+      adjustedTtc: number;
     }>;
-    totalContractedHt: number;
-    totalContractedTtc: number;
-    totalCertifiedHt: number;
-    totalCertifiedTtc: number;
-    totalResteARealiser: number;
-    totalResteARealiserTtc: number;
   };
   const issued = certificateAuthorisationSummary(
     summary.devis,
     await storage.getCertificatsByProject(certificat.projectId),
     certificat,
   );
-  const issuedRows = await Promise.all(issued.rows.map(async r => ({
-    devisCode: r.codes.join(" / ") || "No active signed quotation",
-    description: (await storage.getContractor(r.contractorId))?.name || "Contractor",
-    adjustedHt: r.adjustedHt,
-    certifiedHt: r.certifiedHt,
-    resteARealiser: r.resteARealiser,
-  })));
+  const contractorNames = new Map<number, string>();
+  for (const r of issued.rows) {
+    contractorNames.set(r.contractorId, (await storage.getContractor(r.contractorId))?.name || "Contractor");
+  }
+  const excludedRows: ExcludedCommitmentRow[] = [];
+  for (const d of summary.devis.filter((x) => x.commitmentStatus === "unsigned")) {
+    const name = contractorNames.get(d.contractorId) ?? (await storage.getContractor(d.contractorId))?.name;
+    excludedRows.push({
+      devisCode: name ? `${name} \u00B7 ${d.devisCode}` : d.devisCode,
+      commitmentStatus: d.commitmentStatus,
+      adjustedHt: d.adjustedHt,
+      adjustedTtc: d.adjustedTtc,
+      certifiedHt: 0,
+      certifiedTtc: 0,
+      hasFinancialEvidence: false,
+    });
+  }
   const projectSummary: ProjectSummarySection = {
     ...issued,
     externalOverview: externalOverviewFromSummary(summary),
-    excludedRows: summary.devis.filter(d => d.commitmentStatus === "unsigned").map(d => ({
-      ...d, certifiedHt: 0, certifiedTtc: 0, hasFinancialEvidence: false,
+    excludedRows,
+    rows: issued.rows.map((r) => ({
+      devisCode: r.codes.join(" + ") || "No active signed quotation",
+      description: contractorNames.get(r.contractorId) ?? "Contractor",
+      adjustedHt: r.adjustedHt,
+      certifiedHt: r.certifiedHt,
+      resteARealiser: r.resteARealiser,
     })),
-    rows: issuedRows,
   };
 
-  return {
-    projectName: project.name,
-    projectCode: project.code,
-    contractorName: contractor.name,
-    projectSummary,
-    devisRows,
-    previousCertificats,
-    previousCumulativeHt,
-    previousCumulativeTtc,
-    currentCertificatHt,
-    currentCertificatTtc,
-    cumulativeTotalHt,
-    cumulativeTotalTtc,
-    grandTotalOriginalHt,
-    grandTotalPvHt,
-    grandTotalMvHt,
-    grandTotalAdjustedHt,
-    grandTotalAdjustedTtc,
-    resteARealiserHt,
-    resteARealiserTtc,
-  };
+  return { record, projectSummary };
 }
 
-function buildAnnexeHtml(data: AnnexeData): string {
-  const fmtNum = (v: number) => formatCurrencyNoSymbol(v);
-
-  let marcheRows = "";
-  let rowIdx = 0;
-  for (const dr of data.devisRows) {
-    const zebraClass = rowIdx % 2 === 1 ? ' style="background:#F8F9FA;"' : "";
-    const lotLabelHtml = dr.lotDescriptionFr || dr.lotDescriptionUk
-      ? `LOT ${escapeHtml(dr.lotNumber)}<div style="font-weight:400;font-size:6.5pt;color:#7E7F83;">${escapeHtml(formatLotDescription({ descriptionFr: dr.lotDescriptionFr, descriptionUk: dr.lotDescriptionUk }))}</div>`
-      : `LOT ${escapeHtml(dr.lotNumber)}`;
-    const devisDescHtml = dr.descriptionUk && dr.descriptionUk !== dr.descriptionFr
-      ? `${escapeHtml(dr.descriptionFr)}<div style="font-weight:400;font-size:6.5pt;color:#7E7F83;font-style:italic;">${escapeHtml(dr.descriptionUk)}</div>`
-      : escapeHtml(dr.descriptionFr);
-    marcheRows += `<tr${zebraClass}>
-      <td style="font-weight:700;color:#0B2545;">${lotLabelHtml}</td>
-      <td style="font-weight:700;color:#0B2545;">${escapeHtml(dr.devisCode)}</td>
-      <td style="font-weight:600;">${devisDescHtml}</td>
-      <td style="text-align:right;font-weight:600;">${fmtNum(dr.originalHt)}</td>
-      <td style="text-align:right;">—</td>
-      <td style="text-align:right;">—</td>
-      <td style="text-align:right;font-weight:700;color:#0B2545;">${fmtNum(dr.adjustedHt)}</td>
-    </tr>`;
-    for (const av of dr.avenants) {
-      const typeLabel = av.type === "pv" ? "PV" : "MV";
-      const typeColor = av.type === "pv" ? "#2a7d2e" : "#c0392b";
-      const avDescHtml = av.descriptionUk && av.descriptionUk !== av.descriptionFr
-        ? `${escapeHtml(av.descriptionFr)} <span style="color:#7E7F83;font-style:italic;">(${escapeHtml(av.descriptionUk)})</span>`
-        : escapeHtml(av.descriptionFr);
-      marcheRows += `<tr style="background:#FAFAFA;">
-        <td></td>
-        <td style="padding-left:16px;border-left:3px solid #C1A27B;font-size:6.5pt;color:#7E7F83;">${escapeHtml(av.avenantNumber)}</td>
-        <td style="font-size:6.5pt;color:#34312D;">${avDescHtml}</td>
-        <td style="text-align:right;font-size:6.5pt;">—</td>
-        <td style="text-align:right;font-size:6.5pt;color:${typeColor};font-weight:600;">${av.type === "pv" ? fmtNum(av.amountHt) : "—"}</td>
-        <td style="text-align:right;font-size:6.5pt;color:${typeColor};font-weight:600;">${av.type === "mv" ? fmtNum(av.amountHt) : "—"}</td>
-        <td style="text-align:right;font-size:6.5pt;">—</td>
-      </tr>`;
-    }
-    if (dr.avenants.length > 0) {
-      marcheRows += `<tr style="background:#F0F2F5;">
-        <td colspan="3" style="text-align:right;font-weight:700;font-size:6.5pt;color:#7E7F83;text-transform:uppercase;">Subtotal ${escapeHtml(dr.devisCode)}</td>
-        <td style="text-align:right;font-size:6.5pt;font-weight:600;">${fmtNum(dr.originalHt)}</td>
-        <td style="text-align:right;font-size:6.5pt;font-weight:600;color:#2a7d2e;">${fmtNum(dr.pvTotalHt)}</td>
-        <td style="text-align:right;font-size:6.5pt;font-weight:600;color:#c0392b;">${fmtNum(dr.mvTotalHt)}</td>
-        <td style="text-align:right;font-size:6.5pt;font-weight:700;color:#0B2545;">${fmtNum(dr.adjustedHt)}</td>
-      </tr>`;
-    }
-    rowIdx++;
-  }
-
-  let situationRows = "";
-  for (let i = 0; i < data.previousCertificats.length; i++) {
-    const pc = data.previousCertificats[i];
-    const zClass = i % 2 === 1 ? ' style="background:#F8F9FA;"' : "";
-    situationRows += `<tr${zClass}>
-      <td>${escapeHtml(pc.certificateRef)}</td>
-      <td style="text-align:center;">${escapeHtml(pc.dateIssued)}</td>
-      <td style="text-align:right;">${fmtNum(pc.amountHt)}</td>
-      <td style="text-align:right;">${fmtNum(pc.amountTtc)}</td>
-    </tr>`;
-  }
-
-  return `
-  <div class="annexe-section" style="page-break-before:always;">
-    <div style="text-align:center;margin-bottom:4mm;">
-      <div style="font-size:13pt;font-weight:800;text-transform:uppercase;letter-spacing:0.1em;color:#0B2545;">Financial Summary</div>
-      <div style="font-size:8pt;color:#7E7F83;margin-top:2px;">${escapeHtml(data.projectName)} (${escapeHtml(data.projectCode)}) — ${escapeHtml(data.contractorName)}</div>
-    </div>
-    <div class="accent-bar"></div>
-
-    <div style="font-size:10pt;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#0B2545;margin-bottom:2.5mm;padding-bottom:1.5mm;border-bottom:1px solid #E6E6E6;">
-      1. This Contract — Devis &amp; Avenants
-    </div>
-    <table class="annexe-table" style="width:100%;border-collapse:collapse;margin-bottom:4mm;font-size:7pt;">
-      <thead>
-        <tr>
-          <th style="background:#0B2545;color:#FFF;font-size:6.5pt;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;padding:5px 6px;text-align:left;">Lot</th>
-          <th style="background:#0B2545;color:#FFF;font-size:6.5pt;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;padding:5px 6px;text-align:left;">Devis</th>
-          <th style="background:#0B2545;color:#FFF;font-size:6.5pt;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;padding:5px 6px;text-align:left;">Description</th>
-          <th style="background:#0B2545;color:#FFF;font-size:6.5pt;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;padding:5px 6px;text-align:right;">Original HT</th>
-          <th style="background:#0B2545;color:#FFF;font-size:6.5pt;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;padding:5px 6px;text-align:right;">PV (+)</th>
-          <th style="background:#0B2545;color:#FFF;font-size:6.5pt;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;padding:5px 6px;text-align:right;">MV (\u2212)</th>
-          <th style="background:#0B2545;color:#FFF;font-size:6.5pt;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;padding:5px 6px;text-align:right;">Adjusted HT</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${marcheRows}
-      </tbody>
-      <tfoot>
-        <tr style="border-top:2px solid #0B2545;background:#E8ECF1;">
-          <td colspan="3" style="font-weight:800;font-size:7pt;color:#0B2545;text-transform:uppercase;padding:6px;">GRAND TOTAL</td>
-          <td style="text-align:right;font-weight:800;font-size:7pt;color:#0B2545;padding:6px;">${fmtNum(data.grandTotalOriginalHt)}</td>
-          <td style="text-align:right;font-weight:800;font-size:7pt;color:#2a7d2e;padding:6px;">${fmtNum(data.grandTotalPvHt)}</td>
-          <td style="text-align:right;font-weight:800;font-size:7pt;color:#c0392b;padding:6px;">${fmtNum(data.grandTotalMvHt)}</td>
-          <td style="text-align:right;font-weight:800;font-size:7pt;color:#0B2545;padding:6px;">${fmtNum(data.grandTotalAdjustedHt)}</td>
-        </tr>
-        <tr style="background:#E8ECF1;">
-          <td colspan="6" style="text-align:right;font-size:6.5pt;color:#7E7F83;padding:3px 6px;">March\u00E9 Adjusted TTC</td>
-          <td style="text-align:right;font-weight:700;font-size:7pt;color:#0B2545;padding:3px 6px;">${fmtNum(data.grandTotalAdjustedTtc)}</td>
-        </tr>
-      </tfoot>
-    </table>
-    <div style="font-size:6.5pt;color:#7E7F83;margin:-2mm 0 4mm 0;">
-      PV (plus-value) = agreed additional works added to the contract. MV (moins-value) = agreed reductions or omitted works deducted from the contract. The Adjusted column is the contract value after these approved variations.
-    </div>
-
-    <div style="font-size:10pt;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#0B2545;margin-bottom:3mm;padding-bottom:1.5mm;border-bottom:1px solid #E6E6E6;">
-      2. This Contractor — Certificates Issued
-    </div>
-    <p style="font-size:7pt;color:#7E7F83;">Issued authorisations, not confirmation of payment or contractor receipt. Payment confirmation is optional and does not affect these totals.</p>
-    <table class="annexe-table" style="width:100%;border-collapse:collapse;margin-bottom:4mm;font-size:7pt;">
-      <thead>
-        <tr>
-          <th style="background:#0B2545;color:#FFF;font-size:6.5pt;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;padding:5px 6px;text-align:left;">Reference</th>
-          <th style="background:#0B2545;color:#FFF;font-size:6.5pt;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;padding:5px 6px;text-align:center;">Date</th>
-          <th style="background:#0B2545;color:#FFF;font-size:6.5pt;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;padding:5px 6px;text-align:right;">Amount HT</th>
-          <th style="background:#0B2545;color:#FFF;font-size:6.5pt;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;padding:5px 6px;text-align:right;">Amount TTC</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${situationRows || `<tr><td colspan="4" style="color:#7E7F83;font-style:italic;padding:6px;">No previous certificat</td></tr>`}
-        ${data.previousCertificats.length > 0 ? `
-        <tr style="border-top:1px solid #C1A27B;background:#FDF8F3;">
-          <td colspan="2" style="font-weight:700;font-size:6.5pt;color:#7E7F83;text-transform:uppercase;padding:4px 6px;">Previous Cumulative</td>
-          <td style="text-align:right;font-weight:700;font-size:7pt;color:#34312D;padding:4px 6px;">${fmtNum(data.previousCumulativeHt)}</td>
-          <td style="text-align:right;font-weight:700;font-size:7pt;color:#34312D;padding:4px 6px;">${fmtNum(data.previousCumulativeTtc)}</td>
-        </tr>` : ""}
-        <tr style="background:#FFF9F0;border-left:3px solid #C1A27B;">
-          <td style="font-weight:800;color:#0B2545;padding:6px;">CURRENT CERTIFICAT</td>
-          <td style="text-align:center;font-weight:600;color:#0B2545;padding:6px;">${formatDateFr(null)}</td>
-          <td style="text-align:right;font-weight:800;color:#0B2545;padding:6px;">${fmtNum(data.currentCertificatHt)}</td>
-          <td style="text-align:right;font-weight:800;color:#0B2545;padding:6px;">${fmtNum(data.currentCertificatTtc)}</td>
-        </tr>
-      </tbody>
-      <tfoot>
-        <tr style="border-top:2px solid #0B2545;background:#E8ECF1;">
-          <td colspan="2" style="font-weight:800;font-size:7pt;color:#0B2545;text-transform:uppercase;padding:6px;">TOTAL CERTIFIED</td>
-          <td style="text-align:right;font-weight:800;font-size:7pt;color:#0B2545;padding:6px;">${fmtNum(data.cumulativeTotalHt)}</td>
-          <td style="text-align:right;font-weight:800;font-size:7pt;color:#0B2545;padding:6px;">${fmtNum(data.cumulativeTotalTtc)}</td>
-        </tr>
-        <tr style="background:#F8F9FA;">
-          <td colspan="2" style="font-weight:700;font-size:7pt;color:#0B2545;padding:6px;">March\u00E9 Adjusted</td>
-          <td style="text-align:right;font-weight:700;font-size:7pt;color:#0B2545;padding:6px;">${fmtNum(data.grandTotalAdjustedHt)}</td>
-          <td style="text-align:right;font-weight:700;font-size:7pt;color:#0B2545;padding:6px;">${fmtNum(data.grandTotalAdjustedTtc)}</td>
-        </tr>
-        <tr style="background:#FDF8F3;border-top:1px solid #C1A27B;">
-          <td colspan="2" style="font-weight:800;font-size:7pt;color:#C1A27B;text-transform:uppercase;padding:6px;">REMAINING VALUE TO CERTIFY</td>
-          <td style="text-align:right;font-weight:800;font-size:7pt;color:#C1A27B;padding:6px;">${fmtNum(data.resteARealiserHt)}</td>
-          <td style="text-align:right;font-weight:800;font-size:7pt;color:#C1A27B;padding:6px;">${fmtNum(data.resteARealiserTtc)}</td>
-        </tr>
-      </tfoot>
-    </table>
-
-    ${buildProjectSummaryHtml(data.projectSummary)}
-  </div>`;
+/** Appendix B body — whole project. Exported for unit tests. */
+export function buildProjectSummaryHtml(
+  ps: ProjectSummarySection,
+  ctx?: { certificateRef: string; contractorName: string },
+): string {
+  return renderProjectSummary(ps, ctx);
 }
 
-/**
- * Task #485 — Section 3: the whole project. Every live devis across ALL
- * contractors, so the client always sees their total liability and the
- * overall financial position, not just the contract this certificat covers.
- */
-export function buildProjectSummaryHtml(ps: ProjectSummarySection): string {
-  const fmtNum = (v: number) => formatCurrencyNoSymbol(v);
-  const th = (label: string, align: string) =>
-    `<th style="background:#0B2545;color:#FFF;font-size:6.5pt;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;padding:5px 6px;text-align:${align};">${label}</th>`;
-
-  let rows = "";
-  ps.rows.forEach((r, i) => {
-    const zebra = i % 2 === 1 ? ' style="background:#F8F9FA;"' : "";
-    rows += `<tr${zebra}>
-      <td style="font-weight:700;color:#0B2545;overflow-wrap:break-word;">${escapeHtml(r.devisCode)}</td>
-      <td>${escapeHtml(r.description)}</td>
-      <td style="text-align:right;font-weight:600;">${fmtNum(r.adjustedHt)}</td>
-      <td style="text-align:right;">${fmtNum(r.certifiedHt)}</td>
-      <td style="text-align:right;font-weight:600;color:#C1A27B;">${fmtNum(r.resteARealiser)}</td>
-    </tr>`;
-  });
-  if (!rows) {
-    rows = `<tr><td colspan="5" style="color:#7E7F83;font-style:italic;padding:6px;">No signed commitments on this project</td></tr>`;
-  }
-
-  return `
-    <div style="font-size:10pt;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#0B2545;margin-bottom:3mm;padding-bottom:1.5mm;border-bottom:1px solid #E6E6E6;">
-      3. Whole Project — Certificates Issued
-    </div>
-    <div style="font-size:6.5pt;color:#7E7F83;margin-bottom:2mm;">
-      Signed contract values and issued contractor payment authorisations, including this certificate, grouped by contractor. Each certificate is counted once; invoices are not added again. These figures do not confirm receipt of payment. Remaining value is the signed contract value less authorisations issued, not an unpaid balance or a measure of work completed. Contractor grouping avoids assuming how multi-quotation or historical certificates were allocated.
-    </div>
-    <table class="annexe-table" style="width:100%;border-collapse:collapse;margin-bottom:4mm;font-size:7pt;">
-      <thead>
-        <tr>
-          ${th("Devis", "left")}
-          ${th("Contractor", "left")}
-          ${th("Contract Value HT", "right")}
-          ${th("Authorisations issued HT", "right")}
-          ${th("Value less authorisations HT", "right")}
-        </tr>
-      </thead>
-      <tbody>${rows}</tbody>
-      <tfoot>
-        <tr style="border-top:2px solid #0B2545;background:#E8ECF1;">
-          <td colspan="2" style="font-weight:800;font-size:7pt;color:#0B2545;text-transform:uppercase;padding:6px;">TOTAL SIGNED PROJECT COMMITMENT</td>
-          <td style="text-align:right;font-weight:800;font-size:7pt;color:#0B2545;padding:6px;">${fmtNum(ps.totalContractedHt)}</td>
-          <td style="text-align:right;font-weight:800;font-size:7pt;color:#0B2545;padding:6px;">${fmtNum(ps.totalCertifiedHt)}</td>
-          <td style="text-align:right;font-weight:800;font-size:7pt;color:#C1A27B;padding:6px;">${fmtNum(ps.totalResteARealiser)}</td>
-        </tr>
-        <tr style="background:#E8ECF1;">
-          <td colspan="2" style="text-align:right;font-size:6.5pt;color:#7E7F83;padding:3px 6px;">Totals TTC (incl. TVA)</td>
-          <td style="text-align:right;font-weight:700;font-size:7pt;color:#0B2545;padding:3px 6px;">${fmtNum(ps.totalContractedTtc)}</td>
-          <td style="text-align:right;font-weight:700;font-size:7pt;color:#0B2545;padding:3px 6px;">${fmtNum(ps.totalCertifiedTtc)}</td>
-          <td style="text-align:right;font-weight:700;font-size:7pt;color:#C1A27B;padding:3px 6px;">${fmtNum(ps.totalResteARealiserTtc)}</td>
-        </tr>
-      </tfoot>
-    </table>${excludedCommitmentsHtml(ps.excludedRows)}${externalWorksOverviewHtml(ps.externalOverview)}`;
-}
 
 /**
  * Task #451 — render the certificat PDF.
@@ -868,14 +600,26 @@ export async function generateCertificatPdf(
     );
   }
 
-  const devisWithInvoices = await Promise.all(
-    allActiveDevis.map(async (d) => {
-      const invoicesAll = await storage.getInvoicesByDevis(d.id);
-      const invoices = scoped ? invoicesAll.filter((inv) => selectedInvoiceIds.has(inv.id)) : invoicesAll;
-      return { devis: d, invoices };
-    }),
+  const devisWithAllInvoices = await Promise.all(
+    allActiveDevis.map(async (d) => ({ devis: d, invoicesAll: await storage.getInvoicesByDevis(d.id) })),
   );
-  const scopedEntries = scoped ? devisWithInvoices.filter((e) => e.invoices.length > 0) : devisWithInvoices;
+  // Acompte certificats are scoped to their own Devis and certify no invoice:
+  // the deposit precedes invoicing. Falling back to the whole contractor
+  // would present every Devis as the subject of the deposit and claim
+  // unrelated invoices as certificat sources at seal.
+  const isAcompte = certificat.acompteDevisId != null;
+  if (isAcompte && !devisWithAllInvoices.some((e) => e.devis.id === certificat.acompteDevisId)) {
+    throw new Error(`Le devis de l'acompte (${certificat.acompteDevisId}) est introuvable ou annulé pour le certificat ${certificat.certificateRef}.`);
+  }
+  const scopedEntries = isAcompte
+    ? devisWithAllInvoices
+        .filter((e) => e.devis.id === certificat.acompteDevisId)
+        .map((e) => ({ devis: e.devis, invoices: [] as Invoice[] }))
+    : scoped
+      ? devisWithAllInvoices
+          .map((e) => ({ devis: e.devis, invoices: e.invoicesAll.filter((inv) => selectedInvoiceIds.has(inv.id)) }))
+          .filter((e) => e.invoices.length > 0)
+      : devisWithAllInvoices.map((e) => ({ devis: e.devis, invoices: e.invoicesAll }));
   const activeDevis = scopedEntries.map((e) => e.devis);
 
   // Task #225 — Mismatch gate. Walk every in-scope devis + its in-scope invoices,
@@ -1053,17 +797,30 @@ export async function generateCertificatPdf(
       readiness: supplierReadinessSnapshot,
     });
   } else {
-    const annexeData = await buildAnnexeData(
+    const contractorEntries: ContractorDevisEntry[] = await Promise.all(
+      devisWithAllInvoices.map(async ({ devis: d, invoicesAll }) => ({
+        devis: d,
+        lot: d.lotId ? (await storage.getLot(d.lotId)) ?? null : null,
+        invoices: invoicesAll,
+      })),
+    );
+    const ctx = describePayment(certificat, contractor, devisDetails);
+    const annexeData = await buildAnnexeData({
       certificat,
       project,
       contractor,
-      activeDevis,
-    );
+      entries: contractorEntries,
+      subjectDevisIds: new Set(activeDevis.map((d) => d.id)),
+      certifiedInvoiceIds: new Set(devisDetails.flatMap((dd) => dd.invoices.map((inv) => inv.id))),
+      currentLabel: ctx.currentLabel,
+      paymentSummary: ctx.paymentSummary,
+    });
     externalWorksOverview = annexeData.projectSummary.externalOverview ?? null;
 
     // Task #485 — resolve the actual retention rate the same way the
     // deduction resolver does (marché rate, 5% default, bank guarantee ⇒ 0),
-    // so the explanation text matches the applied deduction.
+    // so the explanation text matches the applied deduction. The page only
+    // calls a rate "recorded on the marché" when a marché exists.
     const marche = (await storage.getMarchesByProject(project.id)).find(
       (m) => m.contractorId === certificat.contractorId,
     );
@@ -1074,7 +831,25 @@ export async function generateCertificatPdf(
         ? parseFloat(marche.retenueGarantiePercent)
         : 5;
 
+    // Retention held by THIS certificat = its cumulative retention less the
+    // cumulative on the latest prior progress certificat (same ordering as
+    // the deduction resolver; acompte and superseded rows never count).
+    const priorProgress = (await storage.getCertificatsByProjectAndContractor(project.id, certificat.contractorId))
+      .filter((c) =>
+        c.id !== certificat.id && c.id !== certificat.reissuedFromCertificatId &&
+        c.status !== "superseded" && c.acompteDevisId == null &&
+        (c.certificateTrack ?? "contractor_works") === "contractor_works" &&
+        c.dateIssued != null && certificat.dateIssued != null &&
+        (c.dateIssued < certificat.dateIssued || (c.dateIssued === certificat.dateIssued && c.id < certificat.id)))
+      .sort((a, b) => (a.dateIssued === b.dateIssued ? a.id - b.id : (a.dateIssued ?? "") < (b.dateIssued ?? "") ? -1 : 1))
+      .at(-1);
+    const priorCumulativeRetenue = certificat.dateIssued == null
+      ? null
+      : roundCurrency(parseFloat(priorProgress?.retenueGarantie ?? "0"));
+
     html = buildCertificatHtml({
+      hasMarche: marche != null,
+      priorCumulativeRetenue,
       certificat,
       project,
       contractor,
@@ -1138,6 +913,7 @@ export async function generateCertificatPdf(
   // while a different winner's bytes get pinned and emailed. The seal
   // service enqueues the mirror only after the seal winner is established,
   // using the winner's pinned key (see `driveSeed` below).
+  // Seed from the certificat's own scope (an acompte is scoped to its Devis).
   const seedDevis = activeDevis.find((d) => d.lotId != null) ?? activeDevis[0];
   const driveSeed = {
     projectId: project.id,
@@ -1182,42 +958,6 @@ function escapeHtml(s: string): string {
  */
 function escapeCssString(s: string): string {
   return s.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
-}
-
-function renderBankingBlock(contractor: Contractor, proposeHtml: string = "", transferRef: string | null = null): string {
-  if (!contractor.iban) return "";
-  const holder = contractor.accountHolderName || contractor.name;
-  // Task #485 — the payment keys (IBAN + SWIFT/BIC) are what clients
-  // transcribe into their bank; both are rendered LARGE and first-class.
-  // A missing BIC is shown explicitly, never silently omitted.
-  const bicValue = contractor.bic
-    ? `<div class="banking-key-value">${escapeHtml(contractor.bic)}</div>`
-    : `<div class="banking-key-missing">NON COMMUNIQU\u00C9 PAR L'\u00C9TABLISSEMENT</div>`;
-  const holderLine = `${escapeHtml(holder)}${contractor.bankName ? ` \u2014 ${escapeHtml(contractor.bankName)}` : ""}`;
-  // Task #627 — transfer reference box, rendered only when a reference was derived.
-  const transferRefHtml = transferRef
-    ? `
-    <div class="transfer-ref-box">
-      <div class="transfer-ref-label">use this reference for your payment.</div>
-      <div class="transfer-ref-value">${escapeHtml(transferRef)}</div>
-    </div>`
-    : "";
-  return `
-  <div class="banking-card">
-    ${proposeHtml}
-    <div class="banking-card-title">Bank details for your payment</div>
-    <div class="banking-holder">${holderLine}</div>
-    <div class="banking-keys">
-      <div class="banking-key banking-key-iban">
-        <div class="banking-key-label">IBAN</div>
-        <div class="banking-key-value">${escapeHtml(formatIbanForPrint(contractor.iban))}</div>
-      </div>
-      <div class="banking-key banking-key-bic">
-        <div class="banking-key-label">SWIFT / BIC</div>
-        ${bicValue}
-      </div>
-    </div>${transferRefHtml}
-  </div>`;
 }
 
 function renderSupplierBankingBlock(
@@ -1414,804 +1154,161 @@ function buildSupplierDirectPaymentHtml(data: {
 </html>`;
 }
 
-function buildCertificatHtml(data: CertificatPdfData): string {
-  const { certificat, project, contractor, devisDetails, companyLogoBase64, architectsLogoBase64, annexeData, retenuePercent, hasBankGuarantee, isAcompte, transferRef } = data;
+/** Labels shared by page 1 and the appendices for one certificat. */
+function describePayment(
+  certificat: Certificat,
+  contractor: Contractor,
+  devisDetails: DevisWithDetails[],
+): { currentLabel: string; paymentSummary: string } {
+  const codes = devisDetails.map((d) => d.devis.devisCode).join(" + ") || "\u2014";
+  const isAcompte = certificat.acompteDevisId != null;
+  const acompteDevis = devisDetails.find((d) => d.devis.id === certificat.acompteDevisId)?.devis;
+  const percent = isAcompte && acompteDevis ? provenAcomptePercent(acompteDevis, parseFloat(certificat.netToPayHt)) : null;
+  const pctText = percent != null ? `${new Intl.NumberFormat("en-GB", { maximumFractionDigits: 2 }).format(percent)}% ` : "";
+  const currentLabel = isAcompte
+    ? `${pctText}Acompte \u00B7 ${codes}`
+    : `${certificat.isSolde ? "Final (solde) certificate" : "Progress certificate"} \u00B7 ${codes}`;
+  const paymentSummary = `${formatCurrencyNoSymbol(certificat.netToPayTtc)} TTC to ${contractor.name}, for ${codes} only`;
+  return { currentLabel, paymentSummary };
+}
 
-  const netTtc = parseFloat(certificat.netToPayTtc);
-  const netHt = parseFloat(certificat.netToPayHt);
-  const tvaAmount = parseFloat(certificat.tvaAmount);
-  // Task #463 — show the rate actually applied (audit column), and print the
-  // mandatory legal mention on autoliquidation certificats (art. 283 CGI).
+/** The devis acompte percentage, returned only when it reproduces the
+ * certificat's net HT (to the cent) — otherwise no rate is claimed. */
+function provenAcomptePercent(d: Devis, netHt: number): number | null {
+  if (d.acomptePercent == null) return null;
+  const p = parseFloat(d.acomptePercent);
+  if (!Number.isFinite(p) || p <= 0) return null;
+  return Math.abs(roundCurrency((parseFloat(d.amountHt) * p) / 100) - netHt) <= 0.01 ? p : null;
+}
+
+function buildCertificatHtml(data: CertificatPdfData): string {
+  const {
+    certificat, project, contractor, devisDetails, companyLogoBase64, architectsLogoBase64,
+    annexeData, retenuePercent, hasBankGuarantee, hasMarche, priorCumulativeRetenue, isAcompte, transferRef,
+  } = data;
+
+  const netTtc = roundCurrency(parseFloat(certificat.netToPayTtc));
+  const netHt = roundCurrency(parseFloat(certificat.netToPayHt));
+  const tvaAmount = roundCurrency(parseFloat(certificat.tvaAmount));
+  // Task #463/#479 — rate actually applied; documentary blended rates are
+  // labelled "taux effectif"; autoliquidation carries the art. 283 mention.
   const tvaRatePercent = parseFloat(certificat.tvaRatePercent ?? "20");
   const tvaAutoliquidation = certificat.tvaAutoliquidation === true;
-  // Task #479 — label honesty: a documentary blended rate (derived from the
-  // invoices' HT/TTC, e.g. mixed 10%/20% lines) is presented as "taux
-  // effectif", not as if it were a statutory rate.
   const tvaRateLabel = tvaAutoliquidation
-    ? "0&nbsp;%"
+    ? "0&nbsp;% (autoliquidation)"
     : certificat.tvaRateSource === "documentary"
-      ? `(taux effectif ${escapeHtml(String(tvaRatePercent))}&nbsp;%)`
+      ? `taux effectif ${escapeHtml(String(tvaRatePercent))}&nbsp;%`
       : `${escapeHtml(String(tvaRatePercent))}&nbsp;%`;
-  const amountInWords = numberToEnglishWords(netTtc);
 
-  // Task #243 — authoritative cumulative deduction figures persisted on the
-  // certificat (computed server-side). Rendered as an explicit waterfall.
   const grossCumulativeHt = roundCurrency(
     parseFloat(certificat.totalWorksHt) + parseFloat(certificat.pvMvAdjustment ?? "0"),
   );
   const cumulativeRetenue = roundCurrency(parseFloat(certificat.retenueGarantie ?? "0"));
-  const cumulativeProrata = roundCurrency(parseFloat(certificat.cumulativeProrataDeduction ?? "0"));
-  const previousPaymentsHt = roundCurrency(parseFloat(certificat.previousPayments ?? "0"));
-  // Task #462 — deposit recovery: only THIS period's movement is subtracted
-  // from this period's net (prior recoupments already reduced prior nets).
-  const periodAcompteRecoupment = roundCurrency(parseFloat(certificat.periodAcompteRecoupment ?? "0"));
-  const cumulativeAcompteRecoupment = roundCurrency(parseFloat(certificat.cumulativeAcompteRecoupment ?? "0"));
-  // Task #464 — solde certificat: the retenue release is a distinct POSITIVE
-  // line (never a rate change); a still-withheld solde shows the balance.
   const isSolde = certificat.isSolde === true;
   const retenueReleased = certificat.retenueReleased === true;
-  const retenueReleaseAmount = roundCurrency(parseFloat(certificat.retenueReleaseAmount ?? "0"));
 
-  const primaryLot = devisDetails.find(d => d.lot)?.lot;
-  const lotLabel = primaryLot ? `LOT ${primaryLot.lotNumber}` : "LOT";
-  const compositeRef = `${lotLabel} ${certificat.certificateRef}`;
+  // Footer / title lot: from the certificat's own scope, never another Devis.
+  const primaryLot = devisDetails.find((d) => d.lot)?.lot;
+  const compositeRef = `${primaryLot ? `LOT ${primaryLot.lotNumber}` : "LOT"} ${certificat.certificateRef}`;
 
-  // Task #485 — plain-language retenue explainer; provenance-aware (see
-  // buildRetenueExplainText): only states a rate it can prove was applied.
-  const retenueExplainText = buildRetenueExplainText({
-    retenuePercent,
-    hasBankGuarantee,
-    grossCumulativeHt,
-    cumulativeRetenue,
+  const retention: RetentionView = isAcompte
+    ? { mode: "acompte", ratePercent: null, thisCertificat: 0, cumulative: 0, explainText: "" }
+    : {
+        mode: hasBankGuarantee ? "bank_guarantee" : hasMarche ? "marche" : "no_marche",
+        ratePercent: hasBankGuarantee ? 0 : hasMarche ? retenuePercent : null,
+        thisCertificat: priorCumulativeRetenue == null || retenueReleased
+          ? null
+          : roundCurrency(cumulativeRetenue - priorCumulativeRetenue),
+        cumulative: cumulativeRetenue,
+        explainText: escapeHtml(buildRetenueExplainText({
+          retenuePercent, hasBankGuarantee, grossCumulativeHt, cumulativeRetenue, isSolde, retenueReleased,
+        })),
+      };
+
+  const acompteDevis = isAcompte ? devisDetails.find((d) => d.devis.id === certificat.acompteDevisId)?.devis ?? null : null;
+  const contractorAddress = [contractor.address, [contractor.postcode, contractor.town].filter(Boolean).join(" ")]
+    .filter((s): s is string => Boolean(s)).join(" \u00B7 ");
+
+  const page: PaymentPageModel = {
+    certificateRef: certificat.certificateRef,
+    dateIssued: formatDateFr(certificat.dateIssued),
+    projectName: project.name,
+    projectCode: project.code,
+    clientName: project.clientName,
+    clientAddress: project.clientAddress,
+    contractorName: contractor.name,
+    contractorAddress: contractorAddress || null,
+    contractorSiret: contractor.siret,
+    banking: {
+      holder: contractor.accountHolderName || contractor.name,
+      bankName: contractor.bankName,
+      iban: contractor.iban ?? "",
+      bic: contractor.bic,
+    },
+    companyLogo: companyLogoBase64,
+    architectsLogo: architectsLogoBase64,
+    isAcompte,
     isSolde,
     retenueReleased,
-  });
-  const dateIssued = formatDateFr(certificat.dateIssued);
+    retenueReleaseAmount: roundCurrency(parseFloat(certificat.retenueReleaseAmount ?? "0")),
+    retenueReleaseDate: certificat.retenueReleaseDate ? formatDateFr(certificat.retenueReleaseDate) : null,
+    retenueReleaseReason: certificat.retenueReleaseReason,
+    netHt,
+    tvaAmount,
+    netTtc,
+    tvaRateLabel,
+    tvaAutoliquidation,
+    amountInWords: numberToEnglishWords(netTtc),
+    transferRef,
+    scope: devisDetails.map((dd) => ({
+      devisCode: dd.devis.devisCode,
+      title: dd.devis.descriptionFr || dd.devis.descriptionUk || "\u2014",
+      translation: dd.devis.descriptionFr && dd.devis.descriptionUk && dd.devis.descriptionUk !== dd.devis.descriptionFr
+        ? dd.devis.descriptionUk : null,
+      lotLabel: lotLabelOf(dd.lot),
+      amountHt: roundCurrency(parseFloat(dd.devis.amountHt)),
+      amountTtc: roundCurrency(parseFloat(dd.devis.amountTtc)),
+      commitment: commitmentOf(dd.devis),
+      invoiceNumbers: dd.invoices.map((inv) => inv.invoiceNumber),
+    })),
+    acompte: acompteDevis
+      ? { percent: provenAcomptePercent(acompteDevis, netHt), devisHt: roundCurrency(parseFloat(acompteDevis.amountHt)) }
+      : null,
+    waterfall: {
+      grossCumulativeHt,
+      cumulativeProrata: roundCurrency(parseFloat(certificat.cumulativeProrataDeduction ?? "0")),
+      periodAcompteRecoupment: roundCurrency(parseFloat(certificat.periodAcompteRecoupment ?? "0")),
+      cumulativeAcompteRecoupment: roundCurrency(parseFloat(certificat.cumulativeAcompteRecoupment ?? "0")),
+      previousPaymentsHt: roundCurrency(parseFloat(certificat.previousPayments ?? "0")),
+    },
+    retention,
+  };
 
-  const worksRows = devisDetails.map((dd, i) => {
-    const lotDesc = dd.lot ? escapeHtml(formatLotDescription(dd.lot)) : "";
-    const lotNum = dd.lot
-      ? `LOT ${escapeHtml(dd.lot.lotNumber)}${lotDesc ? `<div style="font-weight:400;font-size:7pt;color:#7E7F83;">${lotDesc}</div>` : ""}`
-      : "\u2014";
-    const worksDesc = escapeHtml(formatLotDescription(dd.devis)) || "\u2014";
-    const invoiceNums = dd.invoices.length > 0
-      ? dd.invoices.map(inv => `#${escapeHtml(inv.invoiceNumber)}`).join(", ")
-      : "\u2014";
-    const rowClass = i % 2 === 1 ? ' class="zebra"' : "";
-    return `<tr${rowClass}>
-      <td>${worksDesc}</td>
-      <td>${escapeHtml(contractor.name)}</td>
-      <td style="text-align:center;">${lotNum}</td>
-      <td style="text-align:center;">${escapeHtml(dd.devis.devisCode)}</td>
-      <td style="text-align:center;">${invoiceNums}</td>
-    </tr>`;
-  }).join("");
-
-  const devisSummaryRows = devisDetails.map(dd => {
-    const worksTtc = parseFloat(dd.devis.amountTtc);
-    const invoicedTtc = dd.invoicedTtc;
-    const remaining = worksTtc - invoicedTtc;
-    return `<div class="info-box" style="margin-bottom:6px;">
-      <table style="width:100%;border-collapse:collapse;">
-        <tr>
-          <td style="font-weight:700;font-size:10pt;color:#0B2545;padding-bottom:4px;" colspan="2">
-            ${escapeHtml(dd.devis.descriptionFr || dd.devis.descriptionUk || "\u2014")}
-            <span style="float:right;font-size:9pt;color:#7E7F83;font-weight:400;">${escapeHtml(dd.devis.devisCode)}</span>
-          </td>
-        </tr>
-        <tr>
-          <td style="padding:3px 0;font-size:9pt;color:#34312D;">Works Value TTC</td>
-          <td class="num">${formatCurrencyNoSymbol(worksTtc)}</td>
-        </tr>
-        <tr>
-          <td style="padding:3px 0;font-size:9pt;color:#34312D;">Invoiced to Date</td>
-          <td class="num">${formatCurrencyNoSymbol(invoicedTtc)}</td>
-        </tr>
-        <tr style="border-top:1px solid #E6E6E6;">
-          <td style="padding:5px 0 3px;font-size:9pt;font-weight:700;color:#0B2545;">Not yet invoiced</td>
-          <td class="num" style="font-weight:700;color:#0B2545;">${formatCurrencyNoSymbol(remaining)}</td>
-        </tr>
-      </table>
-    </div>`;
-  }).join("");
+  const projectLabel = `${project.name} \u00B7 ${project.code}`;
+  const lh = { certificateRef: certificat.certificateRef, dateIssued: page.dateIssued, projectCode: project.code, companyLogo: companyLogoBase64 };
+  const appendices = annexeData
+    ? renderAppendixA(annexeData.record, lh) + renderAppendixB(annexeData.projectSummary, {
+        certificateRef: certificat.certificateRef,
+        contractorName: contractor.name,
+        paymentSummary: paymentSummaryText(page),
+        projectLabel: project.name,
+      }, lh)
+    : "";
 
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <title>${escapeHtml(compositeRef)} \u2014 Certificat de Paiement</title>
-<style>
-  /* Task #485 — page-box frame: Prince repeats @page border on every
-     physical page (including table-overflow pages). @page annexe does NOT
-     inherit, so both rules declare the same frame. */
-  @page {
-    size: A4;
-    margin: 7mm 10mm 12mm 10mm;
-    border: 0.65pt solid #0B2545;
-    padding: 3mm 4mm 3mm 4mm;
-    @bottom-left {
-      content: "${escapeCssString(project.name)} \u2014 ${escapeCssString(project.clientName)}";
-      font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-      font-size: 7pt;
-      color: #7E7F83;
-    }
-    @bottom-center {
-      content: "${dateIssued}";
-      font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-      font-size: 7pt;
-      color: #7E7F83;
-    }
-    @bottom-right {
-      content: "Page " counter(page) " / " counter(pages);
-      font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-      font-size: 7pt;
-      color: #7E7F83;
-    }
-  }
-
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-
-  body {
-    font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-    font-size: 9.5pt;
-    color: #34312D;
-    line-height: 1.28;
-  }
-
-  .cover-header {
-    background: #FFFFFF;
-    color: #0B2545;
-    padding: 0 0 3px 0;
-    margin: 0;
-  }
-  .cover-header-top {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    margin-bottom: 4px;
-  }
-  .cover-header-top img {
-    height: 46px;
-    width: auto;
-  }
-  .cover-header-top .firm-name {
-    font-size: 8pt;
-    font-weight: 700;
-    letter-spacing: 0.15em;
-    text-transform: uppercase;
-    color: #7E7F83;
-  }
-  .cover-header-bottom {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-end;
-  }
-  .cover-header .doc-title {
-    font-size: 18pt;
-    font-weight: 700;
-    letter-spacing: 0.05em;
-    color: #0B2545;
-  }
-  .cover-header .doc-ref {
-    font-size: 10pt;
-    font-weight: 400;
-    color: #7E7F83;
-    text-align: right;
-  }
-  .cover-header .doc-ref strong {
-    font-size: 14pt;
-    font-weight: 800;
-    display: block;
-    color: #0B2545;
-  }
-
-  .accent-bar {
-    height: 4px;
-    background: linear-gradient(90deg, #c1a27b 0%, #FFC482 50%, #c1a27b 100%);
-    margin-bottom: 2.5mm;
-  }
-
-  .section-title {
-    font-size: 10pt;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: #0B2545;
-    margin-bottom: 1.5mm;
-    padding-bottom: 1mm;
-    border-bottom: 1px solid #E6E6E6;
-  }
-
-  .parties-grid {
-    display: flex;
-    gap: 12px;
-    margin-bottom: 2mm;
-  }
-  .party-card {
-    flex: 1;
-    background: #F8F9FA;
-    border-left: 3pt solid #C1A27B;
-    padding: 4px 10px;
-  }
-  .party-label {
-    font-size: 8pt;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: #7E7F83;
-    margin-bottom: 4px;
-  }
-  .party-name {
-    font-size: 10pt;
-    font-weight: 700;
-    color: #0B2545;
-    margin-bottom: 2px;
-  }
-  .party-detail {
-    font-size: 8pt;
-    color: #34312D;
-    line-height: 1.5;
-  }
-
-  /* Task #225/#485 — Coordonnées bancaires: the payment keys clients
-     transcribe. Large, distinctive, dignified. */
-  .banking-card {
-    background: #F3F6F9;
-    border: 1pt solid #0B2545;
-    border-left: 3pt solid #C1A27B;
-    padding: 2mm 4mm 2.5mm;
-    margin-bottom: 2mm;
-    page-break-inside: avoid;
-  }
-  .banking-card-title {
-    font-size: 9pt;
-    font-weight: 800;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: #0B2545;
-    margin-bottom: 1mm;
-  }
-  .banking-holder {
-    font-size: 8pt;
-    color: #34312D;
-    margin-bottom: 2mm;
-  }
-  .banking-keys {
-    display: flex;
-    gap: 3mm;
-  }
-  .banking-key {
-    background: #FFFFFF;
-    border: 0.5pt solid #C9D3DD;
-    padding: 2mm 3mm;
-  }
-  .banking-key-iban { flex: 0 0 68%; }
-  .banking-key-bic { flex: 1; }
-  .banking-key-label {
-    font-size: 7pt;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: #7E7F83;
-    margin-bottom: 1mm;
-  }
-  .banking-key-iban .banking-key-value {
-    font-family: "Courier New", monospace;
-    font-size: 14pt;
-    font-weight: 700;
-    letter-spacing: 0.055em;
-    color: #B23A48;
-    white-space: nowrap;
-  }
-  .banking-key-bic .banking-key-value {
-    font-family: "Courier New", monospace;
-    font-size: 12pt;
-    font-weight: 700;
-    letter-spacing: 0.055em;
-    color: #B23A48;
-    white-space: nowrap;
-  }
-  .banking-key-missing {
-    font-size: 8pt;
-    color: #7E7F83;
-    font-style: italic;
-  }
-  /* Task #627 — bank-transfer reference box (Prince-safe: block layout only). */
-  .transfer-ref-box {
-    margin-top: 2.5mm;
-    padding: 2mm 3mm;
-    background: #EDF4FF;
-    border: 1.5pt solid #2563EB;
-    border-left: 3pt solid #1D4ED8;
-  }
-  .transfer-ref-label {
-    font-size: 7pt;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: #1E40AF;
-    margin-bottom: 1mm;
-  }
-  .transfer-ref-value {
-    font-family: "Courier New", monospace;
-    font-size: 11pt;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    color: #1E3A8A;
-    word-break: break-all;
-  }
-
-  table.works-table {
-    width: 100%;
-    border-collapse: collapse;
-    margin-bottom: 2mm;
-  }
-  table.works-table th {
-    background: #0B2545;
-    color: #FFFFFF;
-    font-size: 7pt;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    padding: 4px 8px;
-    text-align: left;
-  }
-  table.works-table td {
-    padding: 4px 8px;
-    font-size: 8pt;
-    border-bottom: 0.5pt solid #E6E6E6;
-  }
-  table.works-table tr.zebra td {
-    background: #F8F9FA;
-  }
-
-  .kpi-row {
-    display: flex;
-    gap: 10px;
-    margin-bottom: 3mm;
-  }
-  .kpi-card {
-    flex: 1;
-    background: linear-gradient(135deg, #f7f9fc 0%, #f0f4f8 100%);
-    border-top: 3px solid #0B2545;
-    border-radius: 8px;
-    padding: 10px;
-    text-align: center;
-  }
-  .kpi-label {
-    font-size: 7pt;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: #7E7F83;
-    margin-bottom: 2px;
-  }
-  .kpi-value {
-    font-size: 14pt;
-    font-weight: 800;
-    color: #0B2545;
-    font-variant-numeric: tabular-nums;
-  }
-  .kpi-sub {
-    font-size: 6pt;
-    color: #7E7F83;
-    margin-top: 1px;
-  }
-
-  .info-box {
-    background: #F8F9FA;
-    border-left: 3pt solid #C1A27B;
-    padding: 5px 10px;
-  }
-
-  /* Task #244 — single-A4 two-column body */
-  .cert-grid {
-    display: flex;
-    gap: 10px;
-    margin-bottom: 2mm;
-    align-items: flex-start;
-  }
-  .cert-col {
-    flex: 1;
-    min-width: 0;
-  }
-  .cert-col .section-title {
-    margin-bottom: 2mm;
-  }
-  table.works-table.waterfall td {
-    font-size: 7.5pt;
-    padding: 4px 8px;
-  }
-  table.works-table.waterfall tr.net-row td {
-    border-top: 1.5pt solid #0B2545;
-    border-bottom: none;
-    background: #F8F9FA;
-  }
-
-  .totals-table {
-    width: 100%;
-    border-collapse: collapse;
-  }
-  .totals-table td {
-    padding: 5px 10px;
-    font-size: 9pt;
-    border-bottom: 0.5pt solid #E6E6E6;
-    color: #34312D;
-  }
-  .totals-table td.num {
-    text-align: right;
-    font-weight: 700;
-    color: #0B2545;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-  }
-  .totals-table .totals-sub {
-    display: block;
-    font-size: 6.5pt;
-    font-weight: 400;
-    color: #7E7F83;
-    text-transform: none;
-    letter-spacing: 0;
-  }
-  .totals-table tr.grand td {
-    background: linear-gradient(135deg, #f7f9fc 0%, #f0f4f8 100%);
-    border-top: 2px solid #C1A27B;
-    border-bottom: none;
-    font-weight: 800;
-    color: #0B2545;
-  }
-  .totals-table tr.grand td.num {
-    font-size: 13pt;
-  }
-
-  .num {
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-    font-size: 8pt;
-    padding: 2px 0;
-  }
-
-  .payment-section {
-    margin: 1.5mm 0;
-    padding: 5px 12px;
-    page-break-inside: avoid;
-    background: linear-gradient(135deg, #f7f9fc 0%, #f0f4f8 100%);
-    border-top: 3px solid #C1A27B;
-    border-radius: 0 0 8px 8px;
-  }
-  .payment-propose {
-    font-size: 9pt;
-    margin-bottom: 4px;
-    line-height: 1.4;
-  }
-  .payment-propose strong {
-    color: #0B2545;
-  }
-  .payment-amount-words {
-    text-align: center;
-    font-size: 10pt;
-    font-weight: 800;
-    text-transform: uppercase;
-    color: #0B2545;
-    margin: 4px 0;
-    padding: 4px;
-    background: #FFFFFF;
-    border: 1px solid #E6E6E6;
-    border-left: 3pt solid #C1A27B;
-    letter-spacing: 0.04em;
-  }
-  .payment-attention {
-    text-align: center;
-    font-size: 9pt;
-    font-weight: 800;
-    text-transform: uppercase;
-    color: #0B2545;
-    margin: 4px 0;
-    letter-spacing: 0.06em;
-  }
-  .payment-instructions {
-    font-size: 6.8pt;
-    color: #7E7F83;
-    line-height: 1.35;
-    margin-top: 3px;
-    text-align: justify;
-  }
-
-  /* Task #485 — plain-language client explainer (before the annexe) */
-  .explain-section {
-    margin: 2mm 0 0 0;
-    page-break-inside: avoid;
-  }
-  .explain-title {
-    font-size: 8.5pt;
-    font-weight: 800;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: #0B2545;
-    margin-bottom: 1mm;
-  }
-  .explain-cards {
-    display: flex;
-    gap: 3mm;
-  }
-  .explain-card {
-    flex: 1;
-    background: #F8F9FA;
-    border-left: 2pt solid #C1A27B;
-    padding: 2mm 2.5mm;
-  }
-  .explain-card-title {
-    font-size: 8pt;
-    font-weight: 700;
-    color: #0B2545;
-    margin-bottom: 1mm;
-  }
-  .explain-card-text {
-    font-size: 7.2pt;
-    color: #34312D;
-    line-height: 1.3;
-  }
-  .explain-annexe-pointer {
-    font-size: 7pt;
-    color: #7E7F83;
-    font-style: italic;
-    margin-top: 1mm;
-  }
-
-  .warning-note {
-    font-size: 6pt;
-    color: #7E7F83;
-    margin-top: 4px;
-    font-style: italic;
-    padding-left: 6px;
-    border-left: 2px solid #E6E6E6;
-  }
-
-  .doc-footer {
-    page-break-inside: avoid;
-    margin-top: 1mm;
-    padding-top: 1mm;
-    border-top: 0.5pt solid #E6E6E6;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-  }
-  .doc-footer-left {
-    font-size: 6.5pt;
-    color: #7E7F83;
-    line-height: 1.3;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-  .doc-footer-left img {
-    height: 12px;
-    width: auto;
-    display: block;
-  }
-  .doc-footer-right {
-    font-size: 11pt;
-    font-weight: 800;
-    color: #0B2545;
-    text-align: right;
-    letter-spacing: 0.05em;
-  }
-
-  .annexe-section {
-    page: annexe;
-  }
-  @page annexe {
-    size: A4;
-    margin: 7mm 10mm 12mm 10mm;
-    border: 0.65pt solid #0B2545;
-    padding: 3mm 4mm 3mm 4mm;
-    @bottom-left {
-      content: "${escapeCssString(project.name)} \u2014 ${escapeCssString(contractor.name)}";
-      font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-      font-size: 7pt;
-      color: #7E7F83;
-    }
-    @bottom-center {
-      content: "Financial Summary";
-      font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-      font-size: 7pt;
-      color: #7E7F83;
-    }
-    @bottom-right {
-      content: "Summary \u2014 Page " counter(page) " / " counter(pages);
-      font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-      font-size: 7pt;
-      color: #7E7F83;
-    }
-  }
-
-  .annexe-table td {
-    padding: 3px 6px;
-    font-size: 7pt;
-    border-bottom: 0.5pt solid #E6E6E6;
-    font-variant-numeric: tabular-nums;
-  }
-</style>
+<style>${certificatCss({ projectLabel, certificateRef: certificat.certificateRef })}</style>
 </head>
 <body>
-
-  <div class="cover-header">
-    <div class="cover-header-top">
-      ${companyLogoBase64 ? `<img src="${companyLogoBase64}" alt="Company Logo" />` : `<span class="firm-name">SAS Architects-France</span>`}
-      <span class="firm-name">${dateIssued}</span>
-    </div>
-    <div class="cover-header-bottom">
-      <div class="doc-title">Certificat de Paiement${isAcompte ? " — Acompte" : ""}</div>
-      <div class="doc-ref">
-        ${isAcompte ? "Opening / Deposit Payment" : "Payment Authorisation"}
-        <strong>${escapeHtml(certificat.certificateRef)}</strong>
-      </div>
-    </div>
-  </div>
-  <div class="accent-bar"></div>
-
-  <div class="parties-grid">
-    <div class="party-card">
-      <div class="party-label">Ma\u00EEtre d'\u0152uvre \u2014 Architect</div>
-      <div class="party-name">SAS ARCHITECTS-FRANCE</div>
-      <div class="party-detail">
-        2 Route d'Aigues-Vives, 34480 Cabrerolles<br/>
-        SIRET : 953 443 918 00016
-      </div>
-    </div>
-    <div class="party-card">
-      <div class="party-label">Ma\u00EEtre d'Ouvrage \u2014 Client</div>
-      <div class="party-name">${escapeHtml(project.clientName)}</div>
-      <div class="party-detail">
-        ${project.siteAddress ? escapeHtml(project.siteAddress) : ""}
-      </div>
-    </div>
-    <div class="party-card">
-      <div class="party-label">Contractor</div>
-      <div class="party-name">${escapeHtml(contractor.name)}</div>
-      <div class="party-detail">
-        ${contractor.address ? escapeHtml(contractor.address) : ""}${contractor.siret ? `<br/>SIRET : ${escapeHtml(contractor.siret)}` : ""}
-      </div>
-    </div>
-  </div>
-
-  <div class="section-title">Works Description</div>
-  <table class="works-table">
-      <thead>
-      <tr>
-        <th>Description</th>
-        <th>Contractor</th>
-        <th style="text-align:center;">Lot</th>
-        <th style="text-align:center;">Devis No</th>
-        <th style="text-align:center;">Invoice No</th>
-      </tr>
-    </thead>
-    <tbody>
-      ${worksRows || `<tr><td colspan="5" style="color:#7E7F83;font-style:italic;">No devis linked</td></tr>`}
-    </tbody>
-  </table>
-
-  <div class="cert-grid">
-    <div class="cert-col">
-      <div class="section-title">Deductions &amp; Net Calculation</div>
-      <table class="works-table waterfall">
-        <tbody>
-          <tr>
-            <td>Gross Cumulative Works HT (incl. PV/MV)</td>
-            <td style="text-align:right;font-weight:600;">${formatCurrencyNoSymbol(grossCumulativeHt)}</td>
-          </tr>
-          <tr>
-            <td>Retenue de Garantie (cumulative holdback)</td>
-            <td style="text-align:right;color:#B23A48;">- ${formatCurrencyNoSymbol(cumulativeRetenue)}</td>
-          </tr>
-          <tr>
-            <td>Compte Prorata (cumulative levy)</td>
-            <td style="text-align:right;color:#B23A48;">- ${formatCurrencyNoSymbol(cumulativeProrata)}</td>
-          </tr>
-          ${periodAcompteRecoupment > 0 || cumulativeAcompteRecoupment > 0 ? `<tr>
-            <td>Remboursement d'Acompte (this period${cumulativeAcompteRecoupment > 0 ? `, cumulative ${formatCurrencyNoSymbol(cumulativeAcompteRecoupment)}` : ""})</td>
-            <td style="text-align:right;color:#B23A48;">- ${formatCurrencyNoSymbol(periodAcompteRecoupment)}</td>
-          </tr>` : ""}
-          <tr>
-            <td>Previously certified HT (cumulative)</td>
-            <td style="text-align:right;color:#B23A48;">- ${formatCurrencyNoSymbol(previousPaymentsHt)}</td>
-          </tr>
-          ${isSolde && retenueReleased ? `<tr>
-            <td>Lib\u00E9ration Retenue de Garantie (solde)</td>
-            <td style="text-align:right;color:#1B7A3D;">+ ${formatCurrencyNoSymbol(retenueReleaseAmount)}</td>
-          </tr>` : ""}
-          <tr class="net-row">
-            <td style="font-weight:700;color:#0B2545;">Net to Pay HT (this period)</td>
-            <td style="text-align:right;font-weight:700;color:#0B2545;">${formatCurrencyNoSymbol(netHt)}</td>
-          </tr>
-        </tbody>
-      </table>
-      ${cumulativeProrata > 0 ? `<div class="warning-note">The Compte Prorata (${formatCurrencyNoSymbol(cumulativeProrata)}) is levied on this certificat and paid to the site Compte Prorata manager.</div>` : ""}
-      ${isSolde && !retenueReleased && cumulativeRetenue > 0 ? `<div class="warning-note">Certificat de SOLDE \u2014 Retenue de Garantie de ${formatCurrencyNoSymbol(cumulativeRetenue)} CONSERV\u00C9E (\u00E0 lib\u00E9rer apr\u00E8s parfait ach\u00E8vement).</div>` : ""}
-      ${isSolde && retenueReleased ? `<div class="warning-note">Certificat de SOLDE \u2014 Retenue de Garantie lib\u00E9r\u00E9e${certificat.retenueReleaseDate ? ` le ${formatDateFr(certificat.retenueReleaseDate)}` : ""}${certificat.retenueReleaseReason ? ` \u2014 ${escapeHtml(certificat.retenueReleaseReason)}` : ""}.</div>` : ""}
-    </div>
-
-    <div class="cert-col">
-      <div class="section-title">Certificate Totals</div>
-      <table class="totals-table">
-        <tbody>
-          <tr>
-            <td>Net HT <span class="totals-sub">Hors Taxes</span></td>
-            <td class="num">${formatCurrencyNoSymbol(netHt)}</td>
-          </tr>
-          <tr>
-            <td>TVA ${tvaRateLabel} <span class="totals-sub">Taxe sur la Valeur Ajout\u00E9e</span></td>
-            <td class="num">${formatCurrencyNoSymbol(tvaAmount)}</td>
-          </tr>
-          <tr class="grand">
-            <td>Net TTC <span class="totals-sub">Toutes Taxes Comprises</span></td>
-            <td class="num">${formatCurrencyNoSymbol(netTtc)}</td>
-          </tr>
-        </tbody>
-      </table>
-      ${tvaAutoliquidation ? `<div class="warning-note">Autoliquidation \u2014 TVA due par le preneur (art. 283 CGI)</div>` : ""}
-
-      ${devisDetails.length > 0 ? `
-      <div class="section-title" style="margin-top:4mm;">Contractor Invoice Record by Devis</div>
-      ${devisSummaryRows}
-      <div class="warning-note">Invoice records only — not certificates issued or payments received. See the Financial Summary for issued authorisations, including manual certificates without an invoice.</div>
-      ` : ""}
-    </div>
-  </div>
-
-  <div class="payment-amount-words" style="margin-bottom:2mm;">
-    In words : ${amountInWords}
-  </div>
-
-  ${renderBankingBlock(contractor, `<div class="payment-propose" style="margin-bottom:1.5mm;">
-      In view of the progress of the work, <strong>SAS ARCHITECTS-FRANCE</strong> proposes that the client pay the sum of :
-      <strong>${formatCurrencyNoSymbol(netTtc)}</strong>
-    </div>`, transferRef)}
-
-  <div class="payment-section">
-    <div class="payment-attention">
-      This Requires Your Payment and Attention.
-    </div>
-    <div class="payment-instructions">
-      Please pay this now using the bank details provided in this certificate. If you need to pay from different accounts ensure that the total is the exact
-      amount as shown. Please make sure that your bank does not deduct a transfer fee from the recipient. All transaction fees remain yours. The
-      contractor must receive the equivalent euros in full, exactly as indicated.
-    </div>
-  </div>
-
-  <div class="explain-section">
-    <div class="explain-title">Please read before payment</div>
-    <div class="explain-cards">
-      ${isAcompte ? `<div class="explain-card">
-        <div class="explain-card-title">Acompte (opening / deposit payment)</div>
-        <div class="explain-card-text">This certificat authorises the contractor's opening deposit on the signed devis, requested before works are invoiced — standard French construction practice. No retention or shared-site deduction applies to the deposit itself. It is not an extra cost: the full deposit will be deducted from the next certificat de paiement for this contractor, so the total you pay over the project is unchanged.</div>
-      </div>` : `<div class="explain-card">
-        <div class="explain-card-title">Retenue de Garantie (retention)</div>
-        <div class="explain-card-text">${retenueExplainText}</div>
-      </div>
-      <div class="explain-card">
-        <div class="explain-card-title">Compte Prorata (shared site costs)</div>
-        <div class="explain-card-text">The compte prorata is each contractor's contribution to the shared costs of the site (water, electricity, cleaning, common facilities). This deduction is paid to the site's prorata account manager, who settles those shared expenses on behalf of all the contractors.</div>
-      </div>`}
-    </div>
-    <div class="explain-annexe-pointer">The Financial Summary on the following page shows signed contract values and payment authorisations issued, including this certificate. It does not confirm payment or receipt of funds.</div>
-  </div>
-
-  <div class="doc-footer">
-    <div class="doc-footer-left">
-      ${architectsLogoBase64 ? `<img src="${architectsLogoBase64}" alt="Order of Architects" />` : ""}
-      Architects-France : Registration with the Order of Architects Occitanie S24348
-    </div>
-    <div class="doc-footer-right">
-      ${escapeHtml(compositeRef)}
-    </div>
-  </div>
-
-  ${annexeData ? buildAnnexeHtml(annexeData) : ""}
-
+${renderPaymentPage(page)}
+${appendices}
 </body>
 </html>`;
 }
+
 
 export async function buildCertificatPreviewHtml(opts?: { isAcompte?: boolean }): Promise<string> {
   const isAcompte = opts?.isAcompte ?? false;
@@ -2330,7 +1427,7 @@ export async function buildCertificatPreviewHtml(opts?: { isAcompte?: boolean })
     invoicingMode: "mode_a",
     status: "approved",
     accountingState: "active",
-    signOffStage: "signed",
+    signOffStage: "client_signed_off",
     voidReason: null,
     dateSent: null,
     dateSigned: null,
@@ -2463,87 +1560,120 @@ export async function buildCertificatPreviewHtml(opts?: { isAcompte?: boolean })
     createdAt: now,
   };
 
-  const devisDetails: DevisWithDetails[] = [
-    { devis: devisRecord, lot, invoices: [invoice], invoicedTtc: 14400 },
-  ];
+  // Acompte sample: a 30% opening deposit on the signed sample Devis, before
+  // any invoice — the same shape an issued acompte certificat has.
+  const sampleCertificat: Certificat = isAcompte
+    ? {
+        ...certificat,
+        acompteDevisId: devisRecord.id,
+        totalWorksHt: "0.00",
+        previousPayments: "0.00",
+        netToPayHt: "7350.00",
+        tvaAmount: "1470.00",
+        netToPayTtc: "8820.00",
+      }
+    : { ...certificat, retenueGarantie: "1125.00", totalWorksHt: "22500.00", previousPayments: "9500.00", netToPayHt: "11875.00", tvaAmount: "2375.00", netToPayTtc: "14250.00" };
+  const sampleDevis: Devis = isAcompte ? { ...devisRecord, acomptePercent: "30.00", acompteRequired: true } : devisRecord;
+  const pendingDevis: Devis = {
+    ...devisRecord,
+    id: -3,
+    devisCode: "DEV-2026-019",
+    descriptionFr: "Murets de clôture",
+    descriptionUk: "Boundary walls",
+    amountHt: "6200.00",
+    amountTtc: "7440.00",
+    status: "pending",
+    signOffStage: "sent_to_client",
+  };
+
+  const devisDetails: DevisWithDetails[] = isAcompte
+    ? [{ devis: sampleDevis, lot, invoices: [], invoicedTtc: 0 }]
+    : [{ devis: sampleDevis, lot, invoices: [invoice], invoicedTtc: 14400 }];
+  const { currentLabel, paymentSummary } = describePayment(sampleCertificat, contractor, devisDetails);
+  const previousDate = new Date(now.getFullYear(), now.getMonth() - 2, 10).toISOString().slice(0, 10);
+  const previousCertificats = isAcompte
+    ? []
+    : [{ certificateRef: "CP-2026-005", dateIssued: formatDateFr(previousDate), amountHt: 9500, amountTtc: 11400 }];
+  const currentHt = parseFloat(sampleCertificat.netToPayHt);
+  const currentTtc = parseFloat(sampleCertificat.netToPayTtc);
+  const authorisedHt = roundCurrency(previousCertificats.reduce((s, c) => s + c.amountHt, 0) + currentHt);
+  const authorisedTtc = roundCurrency(previousCertificats.reduce((s, c) => s + c.amountTtc, 0) + currentTtc);
 
   const annexeData: AnnexeData = {
-    projectName: project.name,
-    projectCode: project.code,
-    contractorName: contractor.name,
+    record: {
+      certificateRef: sampleCertificat.certificateRef,
+      contractorName: contractor.name,
+      paymentSummary,
+      signed: [{
+        devisCode: sampleDevis.devisCode,
+        lotLabel: lotLabelOf(lot),
+        description: sampleDevis.descriptionFr ?? "\u2014",
+        avenants: [],
+        adjustedHt: 24500,
+        adjustedTtc: 29400,
+        isSubject: true,
+      }],
+      signedTotalHt: 24500,
+      signedTotalTtc: 29400,
+      previousCertificats,
+      current: {
+        certificateRef: sampleCertificat.certificateRef,
+        dateIssued: formatDateFr(sampleCertificat.dateIssued),
+        label: currentLabel,
+        amountHt: currentHt,
+        amountTtc: currentTtc,
+      },
+      authorisedHt,
+      authorisedTtc,
+      remainingHt: roundCurrency(24500 - authorisedHt),
+      invoiceRecords: [{
+        devisCode: sampleDevis.devisCode,
+        isSubject: true,
+        preInvoiceAcompte: isAcompte,
+        invoices: isAcompte ? [] : [{ invoiceNumber: invoice.invoiceNumber, dateIssued: formatDateFr(invoice.dateIssued), amountTtc: 14400, inThisCertificat: true }],
+      }],
+      pending: [{
+        devisCode: pendingDevis.devisCode,
+        lotLabel: lotLabelOf(lot),
+        description: pendingDevis.descriptionUk ?? "\u2014",
+        amountHt: 6200,
+        amountTtc: 7440,
+        invoicedTtc: 0,
+      }],
+    },
     projectSummary: {
       rows: [
-        {
-          devisCode: "DEV-2026-014",
-          description: "Masonry works - extension",
-          adjustedHt: 24500,
-          certifiedHt: 22500,
-          resteARealiser: 2000,
-        },
-        {
-          devisCode: "DEV-2026-021",
-          description: "Roofing and zinc works",
-          adjustedHt: 18200,
-          certifiedHt: 9100,
-          resteARealiser: 9100,
-        },
-        {
-          devisCode: "DEV-2026-025",
-          description: "Electrical installation",
-          adjustedHt: 12800,
-          certifiedHt: 0,
-          resteARealiser: 12800,
-        },
+        { devisCode: "DEV-2026-014", description: contractor.name, adjustedHt: 24500, certifiedHt: authorisedHt, resteARealiser: roundCurrency(24500 - authorisedHt) },
+        { devisCode: "DEV-2026-021", description: "COUVERTURE DU SUD", adjustedHt: 18200, certifiedHt: 9100, resteARealiser: 9100 },
+        { devisCode: "DEV-2026-025 + DEV-2026-026", description: "ÉLEC SERVICES", adjustedHt: 12800, certifiedHt: 0, resteARealiser: 12800 },
       ],
       totalContractedHt: 55500,
       totalContractedTtc: 66600,
-      totalCertifiedHt: 31600,
-      totalCertifiedTtc: 37920,
-      totalResteARealiser: 23900,
-      totalResteARealiserTtc: 28680,
+      totalCertifiedHt: roundCurrency(authorisedHt + 9100),
+      totalCertifiedTtc: roundCurrency(authorisedTtc + 10920),
+      totalResteARealiser: roundCurrency(55500 - authorisedHt - 9100),
+      totalResteARealiserTtc: roundCurrency(66600 - authorisedTtc - 10920),
+      excludedRows: [{
+        devisCode: `${contractor.name} \u00B7 ${pendingDevis.devisCode}`,
+        commitmentStatus: "unsigned",
+        adjustedHt: 6200,
+        adjustedTtc: 7440,
+        certifiedHt: 0,
+        certifiedTtc: 0,
+        hasFinancialEvidence: false,
+      }],
+      externalOverview: {
+        entries: [{ id: -1, reference: "VEX.HIST.TERRASSEMENT", description: "Earthworks completed before ArchiTrak", amountHt: "8000.00", amountTtc: "9600.00", companyName: "TERRASSEMENTS OCCITANS", lot: null, completionDate: null }],
+        totalExternalHt: 8000,
+        totalExternalTtc: 9600,
+        totalCombinedCostHt: 63500,
+        totalCombinedCostTtc: 76200,
+      },
     },
-    devisRows: [
-      {
-        devisCode: devisRecord.devisCode,
-        descriptionFr: devisRecord.descriptionFr,
-        descriptionUk: devisRecord.descriptionUk,
-        lotNumber: lot.lotNumber,
-        lotDescriptionFr: lot.descriptionFr,
-        lotDescriptionUk: lot.descriptionUk,
-        originalHt: 24500,
-        originalTtc: 29400,
-        avenants: [],
-        pvTotalHt: 0,
-        mvTotalHt: 0,
-        adjustedHt: 24500,
-        adjustedTtc: 29400,
-      },
-    ],
-    previousCertificats: [
-      {
-        certificateRef: "CP-2026-005",
-        dateIssued: new Date(now.getFullYear(), now.getMonth() - 2, 10).toISOString().slice(0, 10),
-        amountHt: 10000,
-        amountTtc: 12000,
-      },
-    ],
-    previousCumulativeHt: 10000,
-    previousCumulativeTtc: 12000,
-    currentCertificatHt: 12500,
-    currentCertificatTtc: 15000,
-    cumulativeTotalHt: 22500,
-    cumulativeTotalTtc: 27000,
-    grandTotalOriginalHt: 24500,
-    grandTotalPvHt: 0,
-    grandTotalMvHt: 0,
-    grandTotalAdjustedHt: 24500,
-    grandTotalAdjustedTtc: 29400,
-    resteARealiserHt: 2000,
-    resteARealiserTtc: 2400,
   };
 
   return buildCertificatHtml({
-    certificat,
+    certificat: sampleCertificat,
     project,
     contractor,
     devisDetails,
@@ -2552,6 +1682,8 @@ export async function buildCertificatPreviewHtml(opts?: { isAcompte?: boolean })
     annexeData,
     retenuePercent: 5,
     hasBankGuarantee: false,
+    hasMarche: true,
+    priorCumulativeRetenue: isAcompte ? 0 : 500,
     isAcompte,
     // Task #627 — sample reference for the design preview.
     transferRef: isAcompte

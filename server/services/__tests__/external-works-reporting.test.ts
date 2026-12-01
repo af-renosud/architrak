@@ -25,7 +25,7 @@ describe("historical project reporting", () => {
     expect(html).toContain("Completed work");
     expect(html).toContain("52,76");
     expect(html).toContain("Combined project cost");
-    expect(html).toContain("not amounts certified or confirmed paid");
+    expect(html).toContain("not certified or confirmed paid by ArchiTrak");
   });
   it("does not invent missing monetary totals or display a large empty section", () => {
     expect(externalOverviewFromSummary({})).toBeNull();
