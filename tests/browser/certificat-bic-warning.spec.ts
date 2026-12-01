@@ -8,8 +8,8 @@ import { Client } from "pg";
  * Verifies:
  *   1. When a draft certificat belongs to a contractor without a SWIFT/BIC,
  *      the per-card warning `warning-bic-missing-card-<id>` is visible.
- *   2. When the same contractor is selected in the "New Certificat" create
- *      dialog, the inline form warning `warning-bic-missing-form` is visible.
+ *   2. When the same contractor's quotation is certified by hand (the
+ *      manual exception), the inline form warning `warning-bic-missing-form` is visible.
  *
  * The contractor is created without a BIC (the field defaults to null), so
  * no direct DB manipulation is required for the main assertions.
@@ -27,6 +27,7 @@ interface Seed {
   projectId: number;
   contractorId: number;
   cert: SeededCert;
+  devisId?: number;
 }
 
 async function devLogin(api: APIRequestContext, email: string) {
@@ -50,7 +51,7 @@ async function postOk<T = unknown>(
   return (await res.json()) as T;
 }
 
-async function seed(api: APIRequestContext, uniq: string): Promise<Seed> {
+async function seed(api: APIRequestContext, uniq: string): Promise<Omit<Seed, "cert">> {
   const project = await postOk<{ id: number }>(api, "/api/projects", {
     name: `BicWarn ${uniq}`,
     code: `BW-${uniq}`,
@@ -60,28 +61,30 @@ async function seed(api: APIRequestContext, uniq: string): Promise<Seed> {
   const contractor = await postOk<{ id: number }>(api, "/api/contractors", {
     name: `NoBic Co ${uniq}`,
   });
-  const cert = await postOk<SeededCert>(
-    api,
-    `/api/projects/${project.id}/certificats`,
-    {
-      contractorId: contractor.id,
-      totalWorksHt: "5000.00",
-      pvMvAdjustment: "0.00",
-      previousPayments: "0.00",
-      retenueGarantie: "0.00",
-      netToPayHt: "5000.00",
-      tvaAmount: "1000.00",
-      netToPayTtc: "6000.00",
-      status: "draft",
-    },
-  );
-  return { projectId: project.id, contractorId: contractor.id, cert };
+  return { projectId: project.id, contractorId: contractor.id };
 }
+
+// The draft card only needs a row; insert it directly (the manual create
+// endpoint now requires TVA evidence and a quotation context).
+async function seedDraftCert(db: Client, s: Omit<Seed, "cert">): Promise<SeededCert> {
+  const result = await db.query<SeededCert>(
+    `INSERT INTO certificats
+       (project_id, contractor_id, certificate_ref, total_works_ht,
+        net_to_pay_ht, tva_amount, net_to_pay_ttc, status)
+     VALUES ($1, $2, 'C1', '5000.00', '5000.00', '1000.00', '6000.00', 'draft')
+     RETURNING id, certificate_ref AS "certificateRef"`,
+    [s.projectId, s.contractorId],
+  );
+  return result.rows[0];
+}
+
+
 
 async function cleanup(db: Client, s: Seed | null) {
   if (!s) return;
   const stmts: Array<[string, unknown[]]> = [
     ["DELETE FROM certificats WHERE id = $1", [s.cert.id]],
+    ["DELETE FROM devis WHERE project_id = $1", [s.projectId]],
     ["DELETE FROM projects WHERE id = $1", [s.projectId]],
     ["DELETE FROM contractors WHERE id = $1", [s.contractorId]],
   ];
@@ -111,7 +114,18 @@ test.describe("Certificats — BIC-missing amber warning (task #489)", () => {
 
       try {
         await devLogin(context.request, email);
-        s = await seed(context.request, uniq);
+        const base = await seed(context.request, uniq);
+        s = { ...base, cert: await seedDraftCert(db, base) };
+        // Task #874 — creation starts from a signed quotation.
+        const devis = await db.query<{ id: number }>(
+          `INSERT INTO devis
+             (project_id, contractor_id, devis_code, description_fr,
+              amount_ht, amount_ttc, status, sign_off_stage)
+           VALUES ($1, $2, $3, 'BIC warning devis', '5000.00', '6000.00', 'confirmed', 'client_signed_off')
+           RETURNING id`,
+          [s.projectId, s.contractorId, `BWD-${uniq}`],
+        );
+        s.devisId = devis.rows[0].id;
 
         const page = await context.newPage();
         await page.goto("/certificats");
@@ -129,14 +143,14 @@ test.describe("Certificats — BIC-missing amber warning (task #489)", () => {
           page.getByTestId(`warning-bic-missing-card-${s.cert.id}`),
         ).toBeVisible();
 
-        // ── 2. Open the create dialog and pick the no-BIC contractor ───────
+        // ── 2. Open the creation flow on the no-BIC contractor's quotation ──
         await page.getByTestId("button-new-certificat").click();
-
-        // The contractor select inside the dialog
-        await page.getByTestId("select-cert-contractor").click();
+        await page.getByTestId(`button-certificat-context-global-${s.devisId}`).click();
+        await page.getByTestId("button-router-manual-exception").click();
         await page
-          .getByRole("option", { name: new RegExp(`NoBic Co ${uniq}`) })
-          .click();
+          .getByTestId("input-manual-exception-reason")
+          .fill("E2E: no contractor invoice for this period.");
+        await page.getByTestId("button-router-manual-continue").click();
 
         // The form-level warning should appear immediately
         await expect(

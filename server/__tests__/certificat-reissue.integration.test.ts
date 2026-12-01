@@ -172,7 +172,7 @@ describe("POST /api/certificats/:id/reissue", () => {
     const res = await fetch(`${base}/api/projects/${projectId}/certificats`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ contractorId, totalWorksHt: "100.00", status: "superseded" }),
+      body: JSON.stringify({ contractorId, totalWorksHt: "100.00", status: "superseded", manualExceptionReason: "Test: no contractor invoice is available for this period." }),
     });
     expect(res.status).toBe(400);
   });

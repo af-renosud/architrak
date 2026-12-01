@@ -182,6 +182,7 @@ async function createCert(body: Record<string, unknown>) {
     body: JSON.stringify({
       contractorId,
       contextDevisId: devisId,
+      manualExceptionReason: "Test: no contractor invoice is available for this period.",
       totalWorksAmount: "1000.00",
       totalWorksAmountBasis: "ht",
       ...body,
@@ -440,6 +441,7 @@ describe("documentary TVA rate through the certificat routes", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           contractorId,
+          manualExceptionReason: "Test: no contractor invoice is available for this period.",
           totalWorksAmount: "1000.00",
           totalWorksAmountBasis: "ht",
         }),
@@ -563,6 +565,7 @@ describe("documentary TVA rate through the certificat routes", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           contractorId,
+          manualExceptionReason: "Test: no contractor invoice is available for this period.",
           contextDevisId: devisId,
           totalWorksAmount: "1000.00",
           totalWorksAmountBasis: "ht",
@@ -1061,6 +1064,9 @@ describe("documentary TVA rate through the certificat routes", () => {
             contractorId: c2.id,
             totalWorksAmount: "1000.00",
             totalWorksAmountBasis: "ht",
+            ...(path.endsWith("/certificats")
+              ? { manualExceptionReason: "Test: no contractor invoice is available for this period.", }
+              : {}),
           }),
         });
         expect(res.status).toBe(422);
@@ -1090,6 +1096,7 @@ describe("documentary TVA rate through the certificat routes", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           contractorId: c2.id,
+          manualExceptionReason: "Test: no contractor invoice is available for this period.",
           totalWorksAmount: "1000.00",
           totalWorksAmountBasis: "ht",
         }),

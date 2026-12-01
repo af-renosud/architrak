@@ -826,6 +826,23 @@ export function CertificatDetailDialog({ cert, contractor, onClose }: { cert: Ce
           {cert.status !== "draft" && <CertificatPaymentsSection cert={cert} />}
           {cert.status !== "draft" && <CertificateLateInvoicesSection certificatId={cert.id} />}
 
+          {cert.manualExceptionReason && (
+            <div
+              className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 dark:bg-amber-950/30"
+              data-testid="text-cert-detail-manual-exception"
+            >
+              <TechnicalLabel>Certified without an invoice</TechnicalLabel>
+              <p className="text-[12px] text-amber-900 dark:text-amber-200 mt-1">
+                {cert.manualExceptionReason}
+              </p>
+              {cert.manualExceptionAt && (
+                <p className="text-[10px] text-muted-foreground mt-1">
+                  Recorded {new Date(cert.manualExceptionAt).toLocaleString("fr-FR")}
+                </p>
+              )}
+            </div>
+          )}
+
           {cert.notes && (
             <div>
               <TechnicalLabel>Notes</TechnicalLabel>

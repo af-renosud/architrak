@@ -1067,6 +1067,12 @@ export const certificats = pgTable("certificats", {
   pvOverrideReason: text("pv_override_reason"),
   pvOverrideByUserId: integer("pv_override_by_user_id").references(() => users.id),
   pvOverrideAt: timestamp("pv_override_at"),
+  // Task #874 — manual (no invoice, no deposit) certificates are an
+  // exception. The architect must justify it; who/when are server-set.
+  // Null on invoice-backed, deposit and legacy manual rows.
+  manualExceptionReason: text("manual_exception_reason"),
+  manualExceptionByUserId: integer("manual_exception_by_user_id").references(() => users.id),
+  manualExceptionAt: timestamp("manual_exception_at"),
   netToPayHt: numeric("net_to_pay_ht", { precision: 12, scale: 2 }).notNull(),
   tvaAmount: numeric("tva_amount", { precision: 12, scale: 2 }).notNull(),
   netToPayTtc: numeric("net_to_pay_ttc", { precision: 12, scale: 2 }).notNull(),

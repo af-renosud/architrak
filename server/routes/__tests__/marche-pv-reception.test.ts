@@ -300,6 +300,7 @@ describe("certificat create — PV gate mapping and override audit", () => {
       contractorId: 2,
       totalWorksHt: "100.00",
       previousPayments: "0.00",
+      manualExceptionReason: "Test: no contractor invoice is available for this period.",
       isSolde: true,
     });
     expect(res.status).toBe(422);
@@ -318,6 +319,7 @@ describe("certificat create — PV gate mapping and override audit", () => {
       contractorId: 2,
       totalWorksHt: "100.00",
       previousPayments: "0.00",
+      manualExceptionReason: "Test: no contractor invoice is available for this period.",
       isSolde: true,
       pvOverrideReason: "Chantier réceptionné en 2019, avant la mise en place des PV dans l'outil.",
     });
@@ -337,6 +339,7 @@ describe("certificat create — PV gate mapping and override audit", () => {
       contractorId: 2,
       totalWorksHt: "100.00",
       previousPayments: "0.00",
+      manualExceptionReason: "Test: no contractor invoice is available for this period.",
       pvOverrideReason: "ne devrait pas être enregistré",
     });
     expect(res.status).toBe(201);

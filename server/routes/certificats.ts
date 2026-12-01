@@ -56,6 +56,7 @@ import {
   DerivationRefusedError,
   SupplierCertificateSourceError,
   shouldPreserveAppliedInvoiceBalance,
+  latestPriorProgressCert,
 } from "../services/certificat-from-invoices.service";
 import {
   assertSupplierPaymentReadiness,
@@ -72,6 +73,7 @@ import {
 } from "../services/supplier-certificate-rollout.service";
 import {
   deriveCertificatWorksAmounts,
+  priorNetCertifiedThrough,
   type CertificatAmountBasis,
 } from "@shared/financial-utils";
 
@@ -330,6 +332,11 @@ const serverDerivedDeductionFields = {
   pvOverrideReason: true,
   pvOverrideByUserId: true,
   pvOverrideAt: true,
+  // Task #874 — manual-exception audit trail: the reason arrives through the
+  // validated create field, who/when are server-stamped.
+  manualExceptionReason: true,
+  manualExceptionByUserId: true,
+  manualExceptionAt: true,
   netToPayHt: true,
   tvaAmount: true,
   netToPayTtc: true,
@@ -344,6 +351,12 @@ const clientCreatableStatus = z.enum(["draft", "ready", "paid"]);
 // Task #464 — map the resolver's typed solde-precondition errors onto
 // friendly HTTP responses (shared by create + PATCH).
 function mapSoldeError(err: unknown): { status: number; body: Record<string, unknown> } | null {
+  if (err instanceof PeriodChainOrderError) {
+    return {
+      status: err.code === "PERIOD_ENTRY_DATE_REQUIRED" ? 400 : 409,
+      body: { code: err.code, message: err.message, certificateRef: err.certificateRef },
+    };
+  }
   if (err instanceof SoldeConflictError) {
     return { status: 409, body: { code: "SOLDE_ALREADY_EXISTS", message: err.message } };
   }
@@ -387,6 +400,11 @@ const signedCertificatAmount = z
 const automaticWorksAmountShape = {
   totalWorksAmount: certificatAmount.optional(),
   totalWorksAmountBasis: z.enum(["ht", "ttc"]).optional(),
+  // Task #874 — "period": the entered amount is THIS period's works; the
+  // server adds it to the latest prior progress certificate's cumulative
+  // (the same prior the invoice path uses). "cumulative" (default) keeps
+  // the legacy total-works-to-date entry.
+  totalWorksEntry: z.enum(["cumulative", "period"]).optional(),
 };
 const createCertificatBodySchema = insertCertificatSchema
   .omit({
@@ -403,6 +421,13 @@ const createCertificatBodySchema = insertCertificatSchema
     totalWorksHt: certificatAmount.optional(),
     ...automaticWorksAmountShape,
     ...deductionOverrideShape,
+    // Task #874 — a manual certificate (no invoice, no deposit) is an
+    // exception and must be justified in writing.
+    manualExceptionReason: z
+      .string({ error: "Indiquez pourquoi ce certificat est créé sans facture." })
+      .trim()
+      .min(10, "Indiquez pourquoi ce certificat est créé sans facture (10 caractères minimum).")
+      .max(1000),
     status: clientCreatableStatus.default("draft"),
   })
   .superRefine((value, ctx) => {
@@ -441,23 +466,137 @@ interface AutomaticWorksAmountRequest {
   totalWorksAmountBasis?: CertificatAmountBasis;
 }
 
+type TotalWorksEntry = "cumulative" | "period";
+
+/**
+ * Task #874 — prior progress chain for a period-amount entry. Mirrors the
+ * invoice path: cumulative works = prior.totalWorksHt + period; prior net
+ * certified via priorNetCertifiedThrough (keeps recovered deposits counted).
+ */
+interface PriorProgressBasis {
+  priorCumulativeHt: number;
+  priorNetCertifiedHt: number;
+  priorCertificateRef: string | null;
+  priorDateIssued: string | null;
+}
+
+/**
+ * The progress chain is ordered by issue date (undated rows sort first), so
+ * a period entry only chains correctly when every prior is dated and the new
+ * certificat is not backdated before the latest prior. Refuse otherwise
+ * rather than silently skipping intervening work.
+ */
+class PeriodChainOrderError extends Error {
+  constructor(
+    readonly code:
+      | "PERIOD_ENTRY_DATE_REQUIRED"
+      | "PERIOD_ENTRY_UNDATED_PRIOR"
+      | "PERIOD_ENTRY_BACKDATED",
+    message: string,
+    readonly certificateRef?: string,
+  ) {
+    super(message);
+  }
+}
+
+async function resolvePriorProgressBasis(
+  projectId: number,
+  contractorId: number,
+  newDateIssued?: string | null,
+  opts: { requireDate?: boolean } = {},
+): Promise<PriorProgressBasis> {
+  const undated = (await storage.getCertificatsByProjectAndContractor(projectId, contractorId)).find(
+    (c) =>
+      c.status !== "superseded" &&
+      c.acompteDevisId == null &&
+      c.certificateTrack === "contractor_works" &&
+      !c.dateIssued,
+  );
+  if (undated) {
+    throw new PeriodChainOrderError(
+      "PERIOD_ENTRY_UNDATED_PRIOR",
+      `Le certificat ${undated.certificateRef} n’a pas de date d’émission : renseignez-la avant de saisir les travaux de la période.`,
+      undated.certificateRef,
+    );
+  }
+  if (opts.requireDate && !newDateIssued) {
+    throw new PeriodChainOrderError(
+      "PERIOD_ENTRY_DATE_REQUIRED",
+      "Une date d’émission est requise pour saisir les travaux de la période.",
+    );
+  }
+  const prior = await latestPriorProgressCert(projectId, contractorId);
+  if (!prior) {
+    return { priorCumulativeHt: 0, priorNetCertifiedHt: 0, priorCertificateRef: null, priorDateIssued: null };
+  }
+  if (newDateIssued && prior.dateIssued && newDateIssued < prior.dateIssued) {
+    throw new PeriodChainOrderError(
+      "PERIOD_ENTRY_BACKDATED",
+      `La date d’émission ne peut pas précéder celle du certificat ${prior.certificateRef} (${prior.dateIssued}).`,
+      prior.certificateRef,
+    );
+  }
+  return {
+    priorCumulativeHt: parseFloat(prior.totalWorksHt),
+    priorNetCertifiedHt: priorNetCertifiedThrough(prior),
+    priorCertificateRef: prior.certificateRef,
+    priorDateIssued: prior.dateIssued ?? null,
+  };
+}
+
 function resolveWorksAmounts(
   request: AutomaticWorksAmountRequest,
   tvaDecision: ResolvedCertificatTvaDecision,
+  prior?: PriorProgressBasis | null,
 ) {
   const enteredAmount = parseFloat(
     request.totalWorksAmount ?? request.totalWorksHt ?? "0",
   );
   const enteredBasis: CertificatAmountBasis =
     request.totalWorksAmountBasis ?? "ht";
+  const entered = deriveCertificatWorksAmounts(
+    enteredAmount,
+    enteredBasis,
+    tvaDecision.ratePercent,
+  );
+  if (!prior) {
+    return {
+      enteredAmount: enteredAmount.toFixed(2),
+      enteredBasis,
+      ...entered,
+      period: null,
+    };
+  }
+  // Period entry: convert the period amount, then add it to the prior
+  // cumulative in HT (the unit the waterfall is stored in).
+  const cumulative = deriveCertificatWorksAmounts(
+    Math.round((prior.priorCumulativeHt + entered.amountHt) * 100) / 100,
+    "ht",
+    tvaDecision.ratePercent,
+  );
   return {
     enteredAmount: enteredAmount.toFixed(2),
     enteredBasis,
-    ...deriveCertificatWorksAmounts(
-      enteredAmount,
-      enteredBasis,
-      tvaDecision.ratePercent,
-    ),
+    ...cumulative,
+    period: { amountHt: entered.amountHt, amountTtc: entered.amountTtc, ...prior },
+  };
+}
+
+function worksPreviewDto(works: ReturnType<typeof resolveWorksAmounts>) {
+  return {
+    enteredAmount: works.enteredAmount,
+    enteredBasis: works.enteredBasis,
+    amountHt: works.amountHt.toFixed(2),
+    amountTtc: works.amountTtc.toFixed(2),
+    period: works.period
+      ? {
+          amountHt: works.period.amountHt.toFixed(2),
+          amountTtc: works.period.amountTtc.toFixed(2),
+          priorCumulativeHt: works.period.priorCumulativeHt.toFixed(2),
+          priorNetCertifiedHt: works.period.priorNetCertifiedHt.toFixed(2),
+          priorCertificateRef: works.period.priorCertificateRef,
+        }
+      : null,
   };
 }
 
@@ -467,8 +606,11 @@ const manualPreviewBodySchema = z
     contextDevisId: z.number().int().positive().optional(),
     totalWorksAmount: certificatAmount,
     totalWorksAmountBasis: z.enum(["ht", "ttc"]),
+    totalWorksEntry: z.enum(["cumulative", "period"]).optional(),
     pvMvAdjustment: signedCertificatAmount.optional().default("0.00"),
-    previousPayments: certificatAmount.optional().default("0.00"),
+    // Period entry defaults previous payments to the prior net certified;
+    // cumulative entry keeps the legacy 0.00 default.
+    previousPayments: certificatAmount.optional(),
     ...deductionOverrideShape,
   })
   .strict();
@@ -511,8 +653,9 @@ router.post(
       contextDevisId,
       totalWorksAmount,
       totalWorksAmountBasis,
+      totalWorksEntry,
       pvMvAdjustment,
-      previousPayments,
+      previousPayments: requestedPreviousPayments,
       retenueOverride,
       prorataOverride,
       releaseRetenue,
@@ -576,10 +719,18 @@ router.post(
         documentaryBasisInvoices:
           contextDevisId == null ? [] : undefined,
       });
+      const prior =
+        totalWorksEntry === "period"
+          ? await resolvePriorProgressBasis(projectId, contractorId)
+          : null;
       const works = resolveWorksAmounts(
         { totalWorksAmount, totalWorksAmountBasis },
         tvaDecision,
+        prior,
       );
+      const previousPayments =
+        requestedPreviousPayments ??
+        (prior ? prior.priorNetCertifiedHt.toFixed(2) : "0.00");
       const { deductions, explanation } =
         await resolveCertificatDeductionsWithExplanation({
           projectId,
@@ -598,12 +749,7 @@ router.post(
           resolvedTvaDecision: tvaDecision,
         });
       return res.json({
-        works: {
-          enteredAmount: works.enteredAmount,
-          enteredBasis: works.enteredBasis,
-          amountHt: works.amountHt.toFixed(2),
-          amountTtc: works.amountTtc.toFixed(2),
-        },
+        works: worksPreviewDto(works),
         deductions,
         explanation,
         tva: {
@@ -636,12 +782,14 @@ router.post(
       totalWorksHt,
       totalWorksAmount,
       totalWorksAmountBasis,
+      totalWorksEntry,
       retenueOverride,
       prorataOverride,
       releaseRetenue,
       releaseReason,
       isSolde,
       pvOverrideReason,
+      manualExceptionReason,
       ...body
     } = req.body as Omit<
       InsertCertificat,
@@ -651,13 +799,20 @@ router.post(
         totalWorksHt?: string;
         totalWorksAmount?: string;
         totalWorksAmountBasis?: CertificatAmountBasis;
+        totalWorksEntry?: TotalWorksEntry;
         retenueOverride?: string;
         prorataOverride?: string;
         releaseRetenue?: boolean;
         releaseReason?: string;
         isSolde?: boolean;
         pvOverrideReason?: string;
+        manualExceptionReason: string;
       };
+    const manualExceptionAudit = {
+      manualExceptionReason,
+      manualExceptionByUserId: req.session?.userId ?? null,
+      manualExceptionAt: new Date(),
+    };
 
     // Task #464 — a release without a reason has no audit trail.
     if (releaseRetenue === true && !releaseReason) {
@@ -809,6 +964,11 @@ router.post(
                 contractor: lockedPartner,
               },
             });
+            // Read under the progress-chain advisory lock taken above.
+            const prior =
+              totalWorksEntry === "period"
+                ? await resolvePriorProgressBasis(projectId, lockedDevis.contractorId, body.dateIssued, { requireDate: true })
+                : null;
             const works = resolveWorksAmounts(
               {
                 totalWorksHt,
@@ -816,13 +976,17 @@ router.post(
                 totalWorksAmountBasis,
               },
               tvaDecision,
+              prior,
             );
+            const previousPayments =
+              body.previousPayments ??
+              (prior ? prior.priorNetCertifiedHt.toFixed(2) : undefined);
             const deductions = await resolveCertificatDeductions({
               projectId,
               contractorId: lockedDevis.contractorId,
               totalWorksHt: works.amountHt.toFixed(2),
               pvMvAdjustment: body.pvMvAdjustment,
-              previousPayments: body.previousPayments,
+              previousPayments,
               retenueOverride,
               prorataOverride,
               isSolde,
@@ -855,6 +1019,7 @@ router.post(
               .insert(certificatsTable)
               .values({
                 ...body,
+                ...(previousPayments !== undefined ? { previousPayments } : {}),
                 contractorId: lockedDevis.contractorId,
                 totalWorksHt: works.amountHt.toFixed(2),
                 ...deductions,
@@ -862,6 +1027,7 @@ router.post(
                  tvaEvidenceDevisId: lockedDevis.id,
                 ...releaseAudit,
                 ...pvAudit,
+                ...manualExceptionAudit,
                 projectId,
                 certificateRef: nextRef,
               })
@@ -951,16 +1117,24 @@ router.post(
             marche,
           },
         });
+        const prior =
+          totalWorksEntry === "period"
+            ? await resolvePriorProgressBasis(projectId, body.contractorId, body.dateIssued, { requireDate: true })
+            : null;
         const works = resolveWorksAmounts(
           { totalWorksHt, totalWorksAmount, totalWorksAmountBasis },
           tvaDecision,
+          prior,
         );
+        const previousPayments =
+          body.previousPayments ??
+          (prior ? prior.priorNetCertifiedHt.toFixed(2) : undefined);
         const deductions = await resolveCertificatDeductions({
           projectId,
           contractorId: body.contractorId,
           totalWorksHt: works.amountHt.toFixed(2),
           pvMvAdjustment: body.pvMvAdjustment,
-          previousPayments: body.previousPayments,
+          previousPayments,
           retenueOverride,
           prorataOverride,
           isSolde,
@@ -976,11 +1150,13 @@ router.post(
           : { retenueReleaseReason: null, retenueReleaseDate: null };
         const created = await storage.createCertificat({
           ...body,
+          ...(previousPayments !== undefined ? { previousPayments } : {}),
           totalWorksHt: works.amountHt.toFixed(2),
           ...deductions,
           tvaEvidenceKind: "configuration",
           ...releaseAudit,
           ...pvAudit,
+          ...manualExceptionAudit,
           projectId,
         }, {
           decision: {
@@ -1288,6 +1464,10 @@ router.post(
           pvOverrideReason: existing.pvOverrideReason,
           pvOverrideByUserId: existing.pvOverrideByUserId,
           pvOverrideAt: existing.pvOverrideAt,
+          // Task #874 — a reissued manual exception keeps its justification.
+          manualExceptionReason: existing.manualExceptionReason,
+          manualExceptionByUserId: existing.manualExceptionByUserId,
+          manualExceptionAt: existing.manualExceptionAt,
           status: "draft",
           notes: `Reissue of ${existing.certificateRef}${existing.notes ? ` — ${existing.notes}` : ""}`,
           reissuedFromCertificatId: id,

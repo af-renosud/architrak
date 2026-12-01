@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { CertificatDetailDialog } from "@/components/certificats/CertificatDetailDialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -33,6 +33,7 @@ import {
 
 type CertificatWithSentInfo = CertificatWithDelivery;
 import { z } from "zod";
+import { format } from "date-fns";
 import {
   AutomaticTvaFields,
   type ManualCertificatPreview,
@@ -47,17 +48,28 @@ import {
 } from "@/lib/manual-certificat-preview";
 
 import { Amount } from "@/components/ui/amount";
+import { CreateMultiCertificatDialog } from "@/components/factures/FacturesTab";
+import {
+  CertificateCreationRouter,
+  resolveCertificateCreationOptions,
+  type CertificateCreationOptions,
+} from "@/components/certificats/CertificateCreationRouter";
 import { formatCurrency as fmt } from "@/lib/utils";
 
 const certificatFormSchema = z.object({
   projectId: z.number().int().positive(),
   contractorId: z.number().int().positive("Select a contractor"),
   contextDevisId: z.number().int().positive("Select a signed quotation"),
-  dateIssued: z.string().nullable(),
-  totalWorksAmount: z.string().min(1, "Works amount is required"),
+  // Task #874 — period entries chain by issue date, so it is required.
+  dateIssued: z
+    .string()
+    .nullable()
+    .refine((value) => !!value, "Enter the issue date"),
+  totalWorksAmount: z.string().min(1, "Enter the works carried out this period"),
   totalWorksAmountBasis: z.enum(["ht", "ttc"]),
   pvMvAdjustment: z.string().default("0.00"),
-  previousPayments: z.string().default("0.00"),
+  // Task #874 — manual entry is an audited exception.
+  manualExceptionReason: z.string().trim().min(10, "Explain why no invoice is available"),
   status: z.enum(["draft", "ready", "paid"]).default("draft"),
   notes: z.string().nullable(),
   // Task #243 — optional architect overrides of the auto-computed cumulative
@@ -94,23 +106,44 @@ export default function Certificats() {
     return Number.isFinite(parsed) ? parsed : null;
   });
   const [viewingCert, setViewingCert] = useState<CertificatWithSentInfo | null>(null);
+  // Task #874 — creation flow: quotation picker → router → invoices, deposit
+  // or (exception) manual entry.
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [routingDevisId, setRoutingDevisId] = useState<number | null>(null);
+  const [routerContext, setRouterContext] = useState<{
+    devis: Devis;
+    contractor: Contractor;
+    options: CertificateCreationOptions;
+  } | null>(null);
+  const [sourceContext, setSourceContext] = useState<{
+    devis: Devis;
+    contractor: Contractor;
+    invoices: Invoice[];
+  } | null>(null);
   const { toast } = useToast();
 
   const { data: projects, isLoading: loadingProjects } = useQuery<Project[]>({
     queryKey: ["/api/projects"],
   });
 
-  const { data: contractors } = useQuery<Contractor[]>({
+  const contractorsQuery = useQuery<Contractor[]>({
     queryKey: ["/api/contractors"],
   });
+  const contractors = contractorsQuery.data;
 
-  const { data: allCertificats, isLoading: loadingCerts } = useQuery<CertificatWithSentInfo[]>({
+  const certificatsQuery = useQuery<CertificatWithSentInfo[]>({
     queryKey: ["/api/projects", String(selectedProjectId), "certificats"],
     enabled: !!selectedProjectId,
   });
+  const { data: allCertificats, isLoading: loadingCerts } = certificatsQuery;
 
-  const { data: projectInvoices } = useQuery<Invoice[]>({
+  const projectInvoicesQuery = useQuery<Invoice[]>({
     queryKey: ["/api/projects", String(selectedProjectId), "invoices"],
+    enabled: !!selectedProjectId,
+  });
+
+  const certificatInvoiceLinksQuery = useQuery<Array<{ invoiceId: number }>>({
+    queryKey: ["/api/projects", String(selectedProjectId), "certificat-invoice-links"],
     enabled: !!selectedProjectId,
   });
 
@@ -134,10 +167,11 @@ export default function Certificats() {
   });
 
   // Task #462 — needed to compute the paid deposit (acompte) to recoup.
-  const { data: projectDevis } = useQuery<Devis[]>({
+  const projectDevisQuery = useQuery<Devis[]>({
     queryKey: ["/api/projects", String(selectedProjectId), "devis"],
     enabled: !!selectedProjectId,
   });
+  const projectDevis = projectDevisQuery.data;
 
   const form = useForm<z.input<typeof certificatFormSchema>, unknown, CertificatFormValues>({
     resolver: zodResolver(certificatFormSchema),
@@ -149,7 +183,7 @@ export default function Certificats() {
       totalWorksAmount: "0.00",
       totalWorksAmountBasis: "ht",
       pvMvAdjustment: "0.00",
-      previousPayments: "0.00",
+      manualExceptionReason: "",
       status: "draft",
       notes: null,
       retenueOverride: undefined,
@@ -179,7 +213,6 @@ export default function Certificats() {
   const watchTotalWorksAmount = form.watch("totalWorksAmount");
   const watchTotalWorksAmountBasis = form.watch("totalWorksAmountBasis");
   const watchPvMv = form.watch("pvMvAdjustment");
-  const watchPrevious = form.watch("previousPayments");
   const watchRetenueOverride = form.watch("retenueOverride");
   const watchProrataOverride = form.watch("prorataOverride");
   // Task #464 — solde designation + explicit retenue release (live preview).
@@ -247,7 +280,7 @@ export default function Certificats() {
       watchTotalWorksAmount,
       watchTotalWorksAmountBasis,
       watchPvMv,
-      watchPrevious,
+      "period",
       watchRetenueOverride,
       watchProrataOverride,
       watchIsSolde,
@@ -263,8 +296,8 @@ export default function Certificats() {
           contextDevisId: watchContextDevisId,
           totalWorksAmount: watchTotalWorksAmount,
           totalWorksAmountBasis: watchTotalWorksAmountBasis,
+          totalWorksEntry: "period",
           pvMvAdjustment: watchPvMv,
-          previousPayments: watchPrevious,
           retenueOverride: watchRetenueOverride || undefined,
           prorataOverride: watchProrataOverride || undefined,
           isSolde: watchIsSolde,
@@ -286,7 +319,10 @@ export default function Certificats() {
   });
   const createMutation = useMutation({
     mutationFn: async (data: CertificatFormValues) => {
-      const res = await apiRequest("POST", `/api/projects/${data.projectId}/certificats`, data);
+      const res = await apiRequest("POST", `/api/projects/${data.projectId}/certificats`, {
+        ...data,
+        totalWorksEntry: "period",
+      });
       return res.json() as Promise<Certificat>;
     },
     onSuccess: (created, data) => {
@@ -385,16 +421,91 @@ export default function Certificats() {
       toast({ title: "Please select a project first", variant: "destructive" });
       return;
     }
-    const totalInvoicesHt = (projectInvoices ?? []).reduce((sum, inv) => sum + parseFloat(inv.amountHt), 0);
+    setPickerOpen(true);
+  };
+
+  const signedQuotations = (projectDevis ?? []).filter(
+    (devis) =>
+      devis.status !== "void" &&
+      devis.signOffStage === "client_signed_off" &&
+      contractors?.some((contractor) => contractor.id === devis.contractorId),
+  );
+
+  // Task #874 — same routing as the project page: fresh reads, then the
+  // deposit / invoices / manual-exception choice for the picked quotation.
+  const routeCreation = (devisId: number) => {
+    void (async () => {
+      setRoutingDevisId(devisId);
+      try {
+        const results = await Promise.all([
+          projectDevisQuery.refetch(),
+          projectInvoicesQuery.refetch(),
+          certificatInvoiceLinksQuery.refetch(),
+          contractorsQuery.refetch(),
+          certificatsQuery.refetch(),
+        ]);
+        const failed = results.find((result) => result.isError);
+        if (failed?.error) throw failed.error;
+        const [devisResult, invoiceResult, linkResult, contractorResult, certResult] = results;
+        const devis = (devisResult.data as Devis[] | undefined)?.find((d) => d.id === devisId);
+        if (!devis || devis.status === "void" || devis.signOffStage !== "client_signed_off") {
+          toast({
+            title: "Devis signé requis",
+            description: "Ce devis n’est plus disponible pour créer un certificat.",
+            variant: "destructive",
+          });
+          return;
+        }
+        const contractor = (contractorResult.data as Contractor[] | undefined)?.find(
+          (c) => c.id === devis.contractorId,
+        );
+        if (!contractor) {
+          toast({
+            title: "Entreprise introuvable",
+            description: "Actualisez la page puis réessayez.",
+            variant: "destructive",
+          });
+          return;
+        }
+        const options = resolveCertificateCreationOptions({
+          devis,
+          contractor,
+          invoices: (invoiceResult.data as Invoice[] | undefined) ?? [],
+          linkedInvoiceIds: new Set(
+            ((linkResult.data as Array<{ invoiceId: number }> | undefined) ?? []).map(
+              (link) => link.invoiceId,
+            ),
+          ),
+          certificats: (certResult.data as CertificatWithSentInfo[] | undefined) ?? [],
+        });
+        setPickerOpen(false);
+        if (options.goStraightToInvoices) {
+          setSourceContext({ devis, contractor, invoices: options.eligibleInvoices });
+          return;
+        }
+        setRouterContext({ devis, contractor, options });
+      } catch (error) {
+        toast({
+          title: "Impossible de préparer le certificat",
+          description: error instanceof Error ? error.message : "Actualisez la page puis réessayez.",
+          variant: "destructive",
+        });
+      } finally {
+        setRoutingDevisId(null);
+      }
+    })();
+  };
+
+  const openManualException = (devis: Devis, reason: string) => {
     form.reset({
       projectId: parseInt(selectedProjectId),
-      contractorId: 0,
-      contextDevisId: 0,
-      dateIssued: null,
-      totalWorksAmount: totalInvoicesHt.toFixed(2),
+      contractorId: devis.contractorId,
+      contextDevisId: devis.id,
+      dateIssued: format(new Date(), "yyyy-MM-dd"),
+      totalWorksAmount: "",
       totalWorksAmountBasis: "ht",
       pvMvAdjustment: "0.00",
-      previousPayments: "0.00",
+      manualExceptionReason: reason,
       status: "draft",
       notes: null,
       retenueOverride: undefined,
@@ -433,7 +544,7 @@ export default function Certificats() {
           </h1>
           <Button onClick={openCreate} data-testid="button-new-certificat">
             <Plus size={14} />
-            <span className="text-[9px] font-bold uppercase tracking-widest">New Certificat</span>
+            <span className="text-[9px] font-bold uppercase tracking-widest">New certificate</span>
           </Button>
         </div>
 
@@ -696,11 +807,34 @@ export default function Certificats() {
           <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle className="text-[16px] font-black uppercase tracking-tight">
-                New Certificat
+                Certify without an invoice
               </DialogTitle>
+              <DialogDescription>
+                Exception: you are entering the figures by hand. The quotation and contractor are fixed from your selection.
+              </DialogDescription>
             </DialogHeader>
             <Form {...form}>
               <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+                <FormField
+                  control={form.control}
+                  name="manualExceptionReason"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        <TechnicalLabel>Reason for certifying without an invoice</TechnicalLabel>
+                      </FormLabel>
+                      <FormControl>
+                        <Textarea
+                          {...field}
+                          className="resize-none"
+                          maxLength={1000}
+                          data-testid="input-cert-exception-reason"
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
                 <FormField
                   control={form.control}
                   name="contractorId"
@@ -710,6 +844,7 @@ export default function Certificats() {
                         <TechnicalLabel>Contractor</TechnicalLabel>
                       </FormLabel>
                       <Select
+                        disabled
                         onValueChange={(val) => {
                           field.onChange(parseInt(val));
                           form.setValue("contextDevisId", 0);
@@ -742,18 +877,8 @@ export default function Certificats() {
                         <TechnicalLabel>Signed Quotation</TechnicalLabel>
                       </FormLabel>
                       <Select
-                        onValueChange={(value) => {
-                          const devisId = parseInt(value);
-                          field.onChange(devisId);
-                          const devis = projectDevis?.find(
-                            (candidate) => candidate.id === devisId,
-                          );
-                          if (devis) {
-                            form.setValue("contractorId", devis.contractorId);
-                            form.setValue("totalWorksAmountBasis", "ht");
-                            form.setValue("totalWorksAmount", devis.amountHt);
-                          }
-                        }}
+                        disabled
+                        onValueChange={(value) => field.onChange(parseInt(value))}
                         value={field.value ? String(field.value) : ""}
                       >
                         <FormControl>
@@ -856,7 +981,7 @@ export default function Certificats() {
                     render={({ field }) => (
                       <FormItem>
                         <FormLabel>
-                          <TechnicalLabel>PV/MV Adjustment (HT)</TechnicalLabel>
+                          <TechnicalLabel>Variations to date, PV/MV (HT)</TechnicalLabel>
                         </FormLabel>
                         <FormControl>
                           <Input
@@ -872,30 +997,6 @@ export default function Certificats() {
                     )}
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <FormField
-                    control={form.control}
-                    name="previousPayments"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>
-                          <TechnicalLabel>Previous net certified cumulative HT</TechnicalLabel>
-                        </FormLabel>
-                        <FormControl>
-                          <Input
-                            {...field}
-                            value={field.value ?? "0.00"}
-                            type="number"
-                            step="0.01"
-                            data-testid="input-cert-previous"
-                          />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-
                 <FormField
                   control={form.control}
                   name="retenueOverride"
@@ -1102,13 +1203,134 @@ export default function Certificats() {
                   data-testid="button-submit-certificat"
                 >
                   <span className="text-[9px] font-bold uppercase tracking-widest">
-                    {createMutation.isPending ? "Creating..." : "Create Certificat"}
+                    {createMutation.isPending ? "Creating..." : "Create certificate"}
                   </span>
                 </Button>
               </form>
             </Form>
           </DialogContent>
         </Dialog>
+
+        <Dialog open={pickerOpen} onOpenChange={setPickerOpen}>
+          <DialogContent className="max-w-lg">
+            <DialogHeader>
+              <DialogTitle className="text-[16px] font-black uppercase tracking-tight">
+                Choose a signed quotation
+              </DialogTitle>
+              <DialogDescription>
+                {selectedProject?.name ?? "Selected project"} — pick the quotation to certify. You will then see its deposit and approved invoices.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2" data-testid="list-certificat-contexts-global">
+              {signedQuotations.map((devis) => {
+                const contractor = contractors?.find((c) => c.id === devis.contractorId);
+                return (
+                  <Button
+                    key={devis.id}
+                    variant="outline"
+                    className="h-auto w-full justify-between gap-3 px-3 py-3 text-left"
+                    disabled={routingDevisId !== null}
+                    onClick={() => routeCreation(devis.id)}
+                    data-testid={`button-certificat-context-global-${devis.id}`}
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate text-[12px] font-semibold text-foreground">
+                        {devis.devisCode || devis.devisNumber || `Devis #${devis.id}`}
+                      </span>
+                      <span className="block truncate text-[10px] text-muted-foreground">
+                        {contractor?.name}
+                        {contractor?.archidocPartnerType === "supplier" ? " · Supplier" : ""}
+                      </span>
+                    </span>
+                    {routingDevisId === devis.id ? (
+                      <Loader2 size={14} className="shrink-0 animate-spin" />
+                    ) : (
+                      <ChevronRight size={14} className="shrink-0" />
+                    )}
+                  </Button>
+                );
+              })}
+              {signedQuotations.length === 0 && (
+                <p
+                  className="rounded-lg border border-dashed px-3 py-6 text-center text-[12px] text-muted-foreground"
+                  data-testid="empty-certificat-contexts-global"
+                >
+                  No signed quotation is available for certificate creation.
+                </p>
+              )}
+            </div>
+          </DialogContent>
+        </Dialog>
+
+        {routerContext && (
+          <CertificateCreationRouter
+            open
+            onOpenChange={(open) => {
+              if (!open) setRouterContext(null);
+            }}
+            devis={routerContext.devis}
+            contractorName={routerContext.contractor.name}
+            options={routerContext.options}
+            onCertifyInvoices={() => {
+              const { devis, contractor, options } = routerContext;
+              setRouterContext(null);
+              setSourceContext({ devis, contractor, invoices: options.eligibleInvoices });
+            }}
+            onGenerateDeposit={async () => {
+              const res = await apiRequest(
+                "POST",
+                `/api/devis/${routerContext.devis.id}/acompte/generate-certificat`,
+                {},
+              );
+              const cert: { certificateRef?: string } = await res.json();
+              for (const segment of ["devis", "certificats", "financial-summary"]) {
+                queryClient.invalidateQueries({
+                  queryKey: projectScopedKey(selectedProjectId, segment),
+                });
+              }
+              toast({
+                title: "Deposit certificate created",
+                description: cert.certificateRef
+                  ? `${cert.certificateRef} — draft, no invoice needed. It does not prove the deposit was paid.`
+                  : "Draft created, no invoice needed. It does not prove the deposit was paid.",
+              });
+            }}
+            onReviewInvoices={() => {
+              window.location.href = `/projets/${selectedProjectId}?tab=factures`;
+            }}
+            onManualException={(reason) => {
+              const { devis } = routerContext;
+              setRouterContext(null);
+              openManualException(devis, reason);
+            }}
+          />
+        )}
+
+        {sourceContext && (
+          <CreateMultiCertificatDialog
+            invoices={sourceContext.invoices}
+            contractorName={sourceContext.contractor.name}
+            contractorIban={sourceContext.contractor.iban}
+            projectId={selectedProjectId}
+            context={{
+              projectLabel: selectedProject?.name ?? `Projet #${selectedProjectId}`,
+              devisLabel: sourceContext.devis.devisCode || `Devis #${sourceContext.devis.id}`,
+            }}
+            onClose={() => setSourceContext(null)}
+            onCreated={() => {
+              for (const segment of [
+                "certificats",
+                "financial-summary",
+                "invoices",
+                "certificat-invoice-links",
+              ]) {
+                queryClient.invalidateQueries({
+                  queryKey: projectScopedKey(selectedProjectId, segment),
+                });
+              }
+            }}
+          />
+        )}
       </div>
     </AppLayout>
   );

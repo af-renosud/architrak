@@ -133,9 +133,15 @@ async function installPreviewRouter(page: Page, seeded: Seeded) {
   });
 }
 
-async function selectOption(page: Page, triggerTestId: string, optionText: RegExp) {
-  await page.getByTestId(triggerTestId).click();
-  await page.getByRole("option", { name: optionText }).click();
+// Task #874 — with no approved invoice, the router offers manual entry only
+// as a reasoned exception.
+async function chooseManualException(page: Page) {
+  await expect(page.getByTestId("router-no-invoice")).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId("button-router-manual-exception").click();
+  await page
+    .getByTestId("input-manual-exception-reason")
+    .fill("E2E: contractor invoice not received for this period.");
+  await page.getByTestId("button-router-manual-continue").click();
 }
 
 test.describe("Manual certificat TVA preview ordering", () => {
@@ -161,9 +167,11 @@ test.describe("Manual certificat TVA preview ordering", () => {
       // authoritative pair, and a slower old amount cannot replace the latest.
       await page.goto(`/projets/${seeded.projectId}`);
       await page.getByTestId("tab-certificats").click();
+      await page.getByTestId("button-new-cert-tab").click();
       const contextButton = page.getByTestId(`button-certificat-context-${seeded.devis20Id}`);
       await expect(contextButton).toBeVisible({ timeout: 15_000 });
       await contextButton.click();
+      await chooseManualException(page);
 
       const tabHt = page.getByTestId("input-cert-works-tab-ht");
       const tabTtc = page.getByTestId("input-cert-works-tab-ttc");
@@ -189,23 +197,20 @@ test.describe("Manual certificat TVA preview ordering", () => {
       );
       await expect(tabSubmit).toBeDisabled();
 
-      // Global entry point: changing quotation while the first preview is still
-      // pending must leave the second quotation's decision on screen.
+      // Global entry point (Task #874): project → quotation → router →
+      // reasoned manual exception. The quotation is locked once chosen.
       await page.goto(`/certificats?projectId=${seeded.projectId}`);
       await page.getByTestId("button-new-certificat").click();
-      await selectOption(page, "select-cert-contractor", new RegExp(`${SEED_PREFIX}contractor-${uniq}`));
+      await page.getByTestId(`button-certificat-context-global-${seeded.devis10Id}`).click();
+      await chooseManualException(page);
 
-      await selectOption(page, "select-cert-devis", new RegExp(`TVA20-${uniq}`));
-      await selectOption(page, "select-cert-devis", new RegExp(`TVA10-${uniq}`));
-
-      const globalRate = page.getByTestId("input-cert-total-works-rate");
-      await expect(globalRate).toHaveText(/10\s*%/);
-      await page.waitForTimeout(450);
-      await expect(globalRate).toHaveText(/10\s*%/);
-
+      // No invoice-sum prefill: the period amount starts empty.
       const globalHt = page.getByTestId("input-cert-total-works-ht");
       const globalTtc = page.getByTestId("input-cert-total-works-ttc");
+      await expect(globalHt).toHaveValue("");
       await globalHt.fill("100");
+      const globalRate = page.getByTestId("input-cert-total-works-rate");
+      await expect(globalRate).toHaveText(/10\s*%/);
       await expect(globalTtc).toHaveValue("110.00");
       await globalTtc.fill("110");
       await expect(globalHt).toHaveValue("100.00");

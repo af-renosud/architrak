@@ -2,11 +2,12 @@ import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { AlertDialog, AlertDialogTrigger, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from "@/components/ui/alert-dialog";
 
-export function GenerateDepositCertificateButton({ devisId, quotation, deposit, onConfirm }: {
+export function GenerateDepositCertificateButton({ devisId, quotation, deposit, onConfirm, triggerLabel = "Generate Certificate" }: {
   devisId: number;
   quotation: string;
   deposit: string;
   onConfirm: () => Promise<unknown>;
+  triggerLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
@@ -38,7 +39,7 @@ export function GenerateDepositCertificateButton({ devisId, quotation, deposit, 
           className="h-7 min-h-7 text-[10px] font-semibold"
           onClick={(event) => event.stopPropagation()}
           data-testid={`button-acompte-generate-cert-${devisId}`}>
-          Generate Certificate
+          {triggerLabel}
         </Button>
       </AlertDialogTrigger>
       <AlertDialogContent onClick={(event) => event.stopPropagation()}>

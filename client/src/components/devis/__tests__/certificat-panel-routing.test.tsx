@@ -99,7 +99,7 @@ describe("CertificatPanel creation routing", () => {
     renderPanel({ queryFn, onCreateManual });
 
     expect(screen.getByTestId("button-create-certificat-42")).toHaveTextContent(
-      "Create in project",
+      "New certificate",
     );
     fireEvent.click(screen.getByTestId("button-create-certificat-42"));
 

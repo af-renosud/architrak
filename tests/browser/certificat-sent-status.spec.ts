@@ -118,6 +118,7 @@ test.describe("Certificat — status flips to Sent end-to-end (task #555)", () =
           `/api/projects/${project.id}/certificats`,
           {
             contractorId: contractor.id,
+            manualExceptionReason: "E2E seed: no contractor invoice for this period.",
             totalWorksHt: "5000.00",
             pvMvAdjustment: "0.00",
             previousPayments: "0.00",

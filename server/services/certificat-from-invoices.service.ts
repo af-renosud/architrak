@@ -26,6 +26,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { resolveCertificatDeductions, resolveCertificatTvaDecision } from "./certificat-deductions.service";
 import {
   checkInvoiceSetTvaCompatibility,
+  priorNetCertifiedThrough,
   computeSupplierDirectPaymentTotals,
 } from "@shared/financial-utils";
 import {
@@ -484,11 +485,9 @@ export async function deriveCertificatFromInvoices(
   const periodClaimHt = Math.round(rows.reduce((s, r) => s + r.periodClaimHt, 0) * 100) / 100;
   const prior = await latestPriorProgressCert(first.projectId, first.contractorId);
   const totalWorksHt = (prior ? parseFloat(prior.totalWorksHt) : 0) + periodClaimHt;
-  // Cumulative prior net = the prior certificat's own previousPayments + its
-  // period net (previousPayments is cumulative net certified BEFORE it).
-  const priorPayments = prior
-    ? parseFloat(prior.previousPayments ?? "0") + parseFloat(prior.netToPayHt ?? "0")
-    : 0;
+    // Deposit recovered on the prior certificat must stay counted as already
+  // certified, or it would be paid back here (see priorNetCertifiedThrough).
+  const priorPayments = prior ? priorNetCertifiedThrough(prior) : 0;
   // An immutable invoice application proves that an opening deposit was
   // already paid and deducted on this exact source invoice. Preserve the
   // invoice's documentary gross in totalWorksHt, but add the applied HT to

@@ -153,6 +153,7 @@ describe("Task #496 — one-click certificat from invoice", () => {
     previousPayments: "0.00",
     status: "draft",
     notes: "Manual certificate validation regression",
+    manualExceptionReason: "Test: no contractor invoice is available for this period.",
   });
 
   it("rejects the unselected contractor placeholder before any database insert", async () => {
@@ -230,7 +231,85 @@ describe("Task #496 — one-click certificat from invoice", () => {
 
     expect(response.status).toBe(201);
     expect(response.body.contractorId).toBe(contractorId);
+    // Task #874 — the exception reason is stored with a server timestamp.
+    expect(response.body.manualExceptionReason).toBe(
+      "Test: no contractor invoice is available for this period.",
+    );
+    expect(response.body.manualExceptionAt).toBeTruthy();
     await db.delete(certificats).where(eq(certificats.id, response.body.id));
+  });
+
+  it("a period amount added to the prior cumulative gives the same payment as cumulative entry", async () => {
+    const prior = await post(`/api/projects/${projectId}/certificats`, {
+      ...manualCertificateBody(contractorId),
+      contextDevisId: devisAId,
+    });
+    expect(prior.status).toBe(201);
+    try {
+      const priorNet = (
+        parseFloat(prior.body.previousPayments ?? "0") + parseFloat(prior.body.netToPayHt)
+      ).toFixed(2);
+      const common = {
+        contractorId,
+        contextDevisId: devisAId,
+        totalWorksAmountBasis: "ht",
+        pvMvAdjustment: "0.00",
+      };
+      const cumulative = await post(`/api/projects/${projectId}/certificats/manual-preview`, {
+        ...common,
+        totalWorksAmount: (parseFloat(prior.body.totalWorksHt) + 1000).toFixed(2),
+        previousPayments: priorNet,
+      });
+      const period = await post(`/api/projects/${projectId}/certificats/manual-preview`, {
+        ...common,
+        totalWorksAmount: "1000.00",
+        totalWorksEntry: "period",
+      });
+      expect(cumulative.status).toBe(200);
+      expect(period.status).toBe(200);
+      expect(period.body.works.amountHt).toBe(cumulative.body.works.amountHt);
+      expect(period.body.works.period).toMatchObject({
+        amountHt: "1000.00",
+        priorCumulativeHt: prior.body.totalWorksHt,
+        priorNetCertifiedHt: priorNet,
+        priorCertificateRef: prior.body.certificateRef,
+      });
+      expect(period.body.deductions.netToPayHt).toBe(cumulative.body.deductions.netToPayHt);
+      expect(period.body.deductions.netToPayTtc).toBe(cumulative.body.deductions.netToPayTtc);
+
+      const created = await post(`/api/projects/${projectId}/certificats`, {
+        ...manualCertificateBody(contractorId),
+        contextDevisId: devisAId,
+        previousPayments: undefined,
+        totalWorksAmount: "1000.00",
+        totalWorksEntry: "period",
+      });
+      expect(created.status).toBe(201);
+      expect(created.body.totalWorksHt).toBe(cumulative.body.works.amountHt);
+      expect(created.body.previousPayments).toBe(priorNet);
+      expect(created.body.netToPayTtc).toBe(cumulative.body.deductions.netToPayTtc);
+      await db.delete(certificats).where(eq(certificats.id, created.body.id));
+    } finally {
+      await db.delete(certificats).where(eq(certificats.id, prior.body.id));
+    }
+  });
+
+  it("refuses a manual certificate without a written exception reason", async () => {
+    const { manualExceptionReason: _omitted, ...withoutReason } =
+      manualCertificateBody(contractorId);
+    for (const body of [withoutReason, { ...withoutReason, manualExceptionReason: "   short " }]) {
+      const response = await post(`/api/projects/${projectId}/certificats`, {
+        ...body,
+        contextDevisId: devisAId,
+      });
+      expect(response.status).toBe(400);
+      expect(response.body.code).toBe("VALIDATION_ERROR");
+      expect(
+        (response.body.issues as Array<{ path: string }>).some(
+          (issue) => issue.path === "manualExceptionReason",
+        ),
+      ).toBe(true);
+    }
   });
 
   it("refuses the manual fallback when an approved unpaid source is available", async () => {

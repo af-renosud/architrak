@@ -44,7 +44,7 @@ export function RetentionReview({
             {retention.source === "override" ? "Cumulative override: "
               : retention.source === "bank_guarantee" ? "Cash retention: "
               : <><Amount value={Number(retention.baseHt)} denomination="HT" /> × {Number(retention.ratePercent)}% = </>}
-            <Amount value={Number(preview.deductions.retenueGarantie)} denomination="HT" /> withheld (cumulative)
+            <Amount value={Number(preview.deductions.retenueGarantie)} denomination="HT" /> withheld to date
           </p>
           {(retention.source === "override" || retention.source === "bank_guarantee") && (
             <p className="text-muted-foreground">
@@ -59,7 +59,7 @@ export function RetentionReview({
         <Button type="button" variant="outline" className="h-auto min-h-9 whitespace-normal px-3 py-2 text-xs aria-pressed:border-[#0B2545]/50 aria-pressed:bg-[#0B2545]/10" onClick={() => onChange("")} aria-pressed={!value} data-testid="button-auto-retention">Use automatic calculation</Button>
       </div>
       <div>
-        <label htmlFor={inputId} className="block text-xs font-semibold mb-1">Custom cumulative retention override (HT)</label>
+        <label htmlFor={inputId} className="block text-xs font-semibold mb-1">Custom holdback to date (HT)</label>
         <Input id={inputId} data-testid={inputId} aria-describedby={`${inputId}-help`} value={value ?? ""} onChange={(event) => onChange(event.target.value)} type="number" step="0.01" placeholder="Automatic" />
         <p id={`${inputId}-help`} className="mt-1 text-xs text-muted-foreground">Leave blank for automatic calculation. Enter 0 for no retention. Applies to this certificate, not the contract settings.</p>
       </div>
@@ -79,23 +79,26 @@ function MoneyRow({ label, value, denomination = "HT", strong = false }: {
 export function ManualCertificateTotals({ preview, isLoading, error }: PreviewState) {
   if (!preview?.explanation || isLoading || error) return <PreviewNotice isLoading={isLoading} error={error} />;
   const { deductions: d, explanation: e, works } = preview;
+  const period = works.period ?? null;
   return (
-    <section className="rounded-xl border border-[#0B2545]/20 p-4 space-y-2" aria-label="Gross to net payment calculation" data-testid="manual-certificate-totals">
-      <h3 className="text-sm font-semibold">Payment calculation · this certificate</h3>
-      <p className="pb-2 text-xs leading-relaxed text-muted-foreground">Cumulative works are not the payment due. Previous net certified amounts and the deductions below are applied before TVA.</p>
-      <MoneyRow label="Gross works (cumulative)" value={works.amountHt} />
-      {Number(e.pvMvAdjustment) !== 0 && <MoneyRow label="PV/MV adjustment (+ / −)" value={e.pvMvAdjustment} />}
-      {Number(e.pvMvAdjustment) !== 0 && <MoneyRow label="Adjusted gross works (cumulative)" value={e.grossCumulativeHt} strong />}
-      <MoneyRow label="Less retention (cumulative)" value={-Number(d.retenueGarantie)} />
-      {Number(d.cumulativeProrataDeduction) !== 0 && <MoneyRow label="Less Compte Prorata (cumulative)" value={-Number(d.cumulativeProrataDeduction)} />}
-      <MoneyRow label="Less previous net certified (cumulative)" value={-Number(e.previousPayments)} />
-      {Number(d.periodAcompteRecoupment) !== 0 && <MoneyRow label="Less deposit recoupment (this period)" value={-Number(d.periodAcompteRecoupment)} />}
-      {Number(d.retenueReleaseAmount) !== 0 && <MoneyRow label="Add retention release (this period)" value={d.retenueReleaseAmount} />}
-      <MoneyRow label="Net payable HT (this period)" value={d.netToPayHt} strong />
-      <MoneyRow label={`TVA on net payable HT (${Number(preview.tva.ratePercent)}%${preview.tva.autoliquidation ? " — Autoliquidation" : ""})`} value={d.tvaAmount} denomination="TVA" />
+    <section className="rounded-xl border border-[#0B2545]/20 p-4 space-y-2" aria-label="Payment calculation" data-testid="manual-certificate-totals">
+      <h3 className="text-sm font-semibold">How the payment is calculated</h3>
+      <p className="pb-2 text-xs leading-relaxed text-muted-foreground">Work this period, minus holdback and amounts already certified, plus TVA.</p>
+      {period && <MoneyRow label="Work this period" value={period.amountHt} />}
+      {period && <MoneyRow label={`Work certified before${period.priorCertificateRef ? ` (up to ${period.priorCertificateRef})` : ""}`} value={period.priorCumulativeHt} />}
+      <MoneyRow label="Total works to date" value={works.amountHt} strong={!!period} />
+      {Number(e.pvMvAdjustment) !== 0 && <MoneyRow label="Variations (PV/MV, + / −)" value={e.pvMvAdjustment} />}
+      {Number(e.pvMvAdjustment) !== 0 && <MoneyRow label="Total works to date, with variations" value={e.grossCumulativeHt} strong />}
+      <MoneyRow label="Less holdback (retenue de garantie) to date" value={-Number(d.retenueGarantie)} />
+      {Number(d.cumulativeProrataDeduction) !== 0 && <MoneyRow label="Less Compte Prorata to date" value={-Number(d.cumulativeProrataDeduction)} />}
+      <MoneyRow label="Less already certified before this certificate" value={-Number(e.previousPayments)} />
+      {Number(d.periodAcompteRecoupment) !== 0 && <MoneyRow label="Less deposit recovered" value={-Number(d.periodAcompteRecoupment)} />}
+      {Number(d.retenueReleaseAmount) !== 0 && <MoneyRow label="Plus holdback released" value={d.retenueReleaseAmount} />}
+      <MoneyRow label="Net to pay HT" value={d.netToPayHt} strong />
+      <MoneyRow label={`Plus TVA (${Number(preview.tva.ratePercent)}%${preview.tva.autoliquidation ? " — Autoliquidation" : ""})`} value={d.tvaAmount} denomination="TVA" />
       <div className="!mt-4 rounded-lg border border-[#0B2545]/20 bg-[#0B2545]/5 p-3">
-        <p className="text-sm font-semibold">Payment to authorise</p>
-        <p className="mt-1 text-xs text-muted-foreground">Net payable TTC (this period)</p>
+        <p className="text-sm font-semibold">To pay</p>
+        <p className="mt-1 text-xs text-muted-foreground">Net payable TTC for this certificate</p>
         <p className="mt-1 text-2xl font-bold tracking-tight tabular-nums">
           <Amount value={Number(d.netToPayTtc)} denomination="TTC" />
         </p>

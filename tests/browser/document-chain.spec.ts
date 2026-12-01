@@ -59,6 +59,7 @@ startxref
 function makeCertBody(contractorId: number) {
   return {
     contractorId,
+    manualExceptionReason: "E2E seed: no contractor invoice for this period.",
     totalWorksHt: "4000.00",
     pvMvAdjustment: "0.00",
     previousPayments: "0.00",

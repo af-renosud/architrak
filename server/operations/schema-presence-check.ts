@@ -70,6 +70,12 @@ export interface MigrationArtifact {
  * migration. Set the flag on every new data-only DML backfill.
  */
 export const MIGRATION_ARTIFACTS: readonly MigrationArtifact[] = [
+  { tag: "0160_certificat_manual_exception_reason", artifact: { kind: "all", artifacts: [
+    { kind: "column", table: "certificats", column: "manual_exception_reason" },
+    { kind: "column", table: "certificats", column: "manual_exception_by_user_id" },
+    { kind: "column", table: "certificats", column: "manual_exception_at" },
+    { kind: "constraint", table: "certificats", constraint: "certificats_manual_exception_by_user_id_users_id_fk" },
+  ] } },
   { tag: "0159_worksheet_client_share", artifact: { kind: "all", artifacts: [
     { kind: "table", table: "client_worksheet_releases" },
     { kind: "table", table: "client_worksheet_comments" },

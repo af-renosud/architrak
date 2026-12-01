@@ -95,3 +95,4 @@
 - [Quotation points to check](quotation-points-to-check.md) — rule points computed on read, keyed by lines+figures; reviews append-only; API is /points-to-check (/checks is taken).
 - [Lot subtotal check](lot-subtotal-check.md) — AI-read quotations: model reports printed subtotals + line sections; server resolves/compares; decoder strips unknown model fields.
 - [Agreed worksheet sharing](worksheet-agreement.md) — client sees sealed English copy only; revision request snapshots agreed lines; comparison uses that snapshot.
+- [Guided certificate creation](guided-certificate-creation.md) — invoice-first, reasoned manual exception; carry prior deposit recovery forward; period chain needs dated, non-backdated certs.

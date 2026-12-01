@@ -62,15 +62,42 @@ describe("AutomaticTvaFields", () => {
       isLoading: false, onEdit: vi.fn(), testIdPrefix: "clarity",
     };
     const { rerender } = render(<AutomaticTvaFields {...props} />);
-    expect(screen.getByLabelText("Gross Works HT (Cumulative)")).toHaveValue(4600);
-    expect(screen.getByLabelText("Gross Works TTC (Cumulative)")).toBeEnabled();
-    expect(screen.getByText("Enter total works to date")).toBeInTheDocument();
+    expect(screen.getByLabelText("Works this period HT")).toHaveValue(4600);
+    expect(screen.getByLabelText("Works this period TTC")).toBeEnabled();
+    expect(screen.getByText("Works carried out this period")).toBeInTheDocument();
     expect(screen.getByTestId("clarity-net-payable")).toBeInTheDocument();
     rerender(<AutomaticTvaFields {...props} isLoading />);
     expect(screen.queryByTestId("clarity-net-payable")).not.toBeInTheDocument();
     expect(screen.getByText("Updating payment calculation…")).toBeInTheDocument();
     rerender(<AutomaticTvaFields {...props} error={new Error("Evidence unavailable")} />);
     expect(screen.queryByTestId("clarity-net-payable")).not.toBeInTheDocument();
+  });
+
+  it("treats the entry as this period and shows the resulting total to date read-only", () => {
+    const value = preview();
+    value.works.period = {
+      amountHt: "1600",
+      amountTtc: "1920",
+      priorCumulativeHt: "3000",
+      priorNetCertifiedHt: "70",
+      priorCertificateRef: "C2",
+    };
+    render(
+      <AutomaticTvaFields
+        enteredAmount="1600"
+        basis="ht"
+        preview={value}
+        isLoading={false}
+        onEdit={vi.fn()}
+        testIdPrefix="period"
+      />,
+    );
+    // Counterpart converts the period amount, not the total to date.
+    expect(screen.getByTestId("period-ttc")).toHaveValue(1920);
+    const check = screen.getByTestId("period-cumulative-check");
+    expect(check).toHaveTextContent("up to C2");
+    expect(check).toHaveTextContent(/4[\s\u00a0\u202f]600,00/);
+    expect(within(check).queryByRole("spinbutton")).not.toBeInTheDocument();
   });
 
   it("distinguishes gross TVA from the net payable TVA", () => {
@@ -85,11 +112,11 @@ describe("AutomaticTvaFields", () => {
       />,
     );
 
-    expect(screen.getByText("TVA on gross works")).toBeInTheDocument();
+    expect(screen.getByText("TVA on this period's works")).toBeInTheDocument();
     expect(screen.getByTestId("amount-decision")).toHaveTextContent(/920,00/);
     expect(screen.getByTestId("amount-decision")).not.toHaveTextContent(/874,00/);
-    expect(screen.getByText("Gross Works HT (Cumulative)")).toBeInTheDocument();
-    expect(screen.getByText("Gross Works TTC (Cumulative)")).toBeInTheDocument();
+    expect(screen.getByText("Works this period HT")).toBeInTheDocument();
+    expect(screen.getByText("Works this period TTC")).toBeInTheDocument();
   });
 
   it("labels autoliquidation explicitly", () => {
@@ -195,19 +222,35 @@ describe("ManualCertificateTotals", () => {
     render(<ManualCertificateTotals preview={preview()} isLoading={false} />);
 
     const totals = screen.getByTestId("manual-certificate-totals");
-    expect(totals).toHaveTextContent("Gross works (cumulative)");
-    expect(totals).toHaveTextContent("PV/MV adjustment (+ / −)");
-    expect(totals).toHaveTextContent("Less retention (cumulative)");
-    expect(totals).toHaveTextContent("Less Compte Prorata (cumulative)");
-    expect(totals).toHaveTextContent("Less previous net certified (cumulative)");
-    expect(totals).toHaveTextContent("Less deposit recoupment (this period)");
-    expect(totals).toHaveTextContent("Add retention release (this period)");
+    expect(totals).toHaveTextContent("Total works to date");
+    expect(totals).toHaveTextContent("Variations (PV/MV, + / −)");
+    expect(totals).toHaveTextContent("Less holdback (retenue de garantie) to date");
+    expect(totals).toHaveTextContent("Less Compte Prorata to date");
+    expect(totals).toHaveTextContent("Less already certified before this certificate");
+    expect(totals).toHaveTextContent("Less deposit recovered");
+    expect(totals).toHaveTextContent("Plus holdback released");
     expect(totals).toHaveTextContent("-230,00");
     expect(totals).toHaveTextContent("-50,00");
     expect(totals).toHaveTextContent("-70,00");
     expect(totals).toHaveTextContent("-100,00");
     expect(totals).toHaveTextContent(/874,00.*TVA/);
     expect(totals).not.toHaveTextContent(/920,00/);
+  });
+
+  it("breaks a period entry down into this period, prior certified and total to date", () => {
+    const value = preview();
+    value.works.period = {
+      amountHt: "1600",
+      amountTtc: "1920",
+      priorCumulativeHt: "3000",
+      priorNetCertifiedHt: "70",
+      priorCertificateRef: "C2",
+    };
+    render(<ManualCertificateTotals preview={value} isLoading={false} />);
+    const totals = screen.getByTestId("manual-certificate-totals");
+    expect(totals).toHaveTextContent(/Work this period.*1[\s\u00a0\u202f]600,00/);
+    expect(totals).toHaveTextContent(/Work certified before \(up to C2\).*3[\s\u00a0\u202f]000,00/);
+    expect(totals).toHaveTextContent(/Total works to date.*4[\s\u00a0\u202f]600,00/);
   });
 
   it("hides stale monetary totals while loading or errored", () => {
@@ -232,7 +275,7 @@ describe("ManualCertificateTotals", () => {
     const value = preview();
     value.tva.autoliquidation = true;
     render(<ManualCertificateTotals preview={value} isLoading={false} />);
-    expect(screen.getByText(/TVA on net payable HT.*Autoliquidation/)).toBeInTheDocument();
+    expect(screen.getByText(/Plus TVA.*Autoliquidation/)).toBeInTheDocument();
   });
 });
 
@@ -292,6 +335,6 @@ describe("RetentionReview", () => {
     expect(onChange).toHaveBeenNthCalledWith(2, "");
     expect(onChange).toHaveBeenNthCalledWith(3, "125");
     expect(onSubmit).not.toHaveBeenCalled();
-    expect(within(screen.getByTestId("retention-review")).getByText(/Custom cumulative retention override/)).toBeInTheDocument();
+    expect(within(screen.getByTestId("retention-review")).getByText(/Custom holdback to date/)).toBeInTheDocument();
   });
 });

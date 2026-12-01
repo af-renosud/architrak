@@ -107,6 +107,7 @@ test.describe("Unsent certificats — dashboard alert + devis panel (task #539)"
         `/api/projects/${project.id}/certificats`,
         {
           contractorId: contractor.id,
+          manualExceptionReason: "E2E seed: no contractor invoice for this period.",
           totalWorksHt: "1000.00",
           pvMvAdjustment: "0.00",
           previousPayments: "0.00",

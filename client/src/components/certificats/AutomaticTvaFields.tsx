@@ -13,6 +13,17 @@ export interface ManualCertificatPreview {
     enteredBasis: ManualCertificatAmountBasis;
     amountHt: string;
     amountTtc: string;
+    /**
+     * Task #874 — present when the amount was entered as this period's work.
+     * amountHt/amountTtc above are then the resulting total works to date.
+     */
+    period?: {
+      amountHt: string;
+      amountTtc: string;
+      priorCumulativeHt: string;
+      priorNetCertifiedHt: string;
+      priorCertificateRef: string | null;
+    } | null;
   };
   deductions: {
     retenueGarantie: string;
@@ -84,31 +95,33 @@ export function AutomaticTvaFields({
   // A same-key refetch retains old data. Never offer a stale conversion as an
   // editable amount: switching basis would turn it into a new user input.
   const currentPreview = !isLoading && !error ? preview : undefined;
+  // The entered figure is this period's work; the counterpart is the
+  // period conversion, never the resulting total to date.
+  const currentPeriod = currentPreview?.works.period ?? null;
   const htValue =
-    basis === "ht" ? enteredAmount : currentPreview?.works.amountHt ?? "";
+    basis === "ht"
+      ? enteredAmount
+      : currentPeriod?.amountHt ?? currentPreview?.works.amountHt ?? "";
   const ttcValue =
-    basis === "ttc" ? enteredAmount : currentPreview?.works.amountTtc ?? "";
+    basis === "ttc"
+      ? enteredAmount
+      : currentPeriod?.amountTtc ?? currentPreview?.works.amountTtc ?? "";
 
   return (
     <div className="space-y-3 rounded-xl border border-[#0B2545]/20 bg-[#0B2545]/[0.025] p-4">
       <div className="space-y-2">
         <h3 className="flex items-center gap-2 text-sm font-semibold">
           <PencilLine size={15} className="shrink-0 text-muted-foreground" aria-hidden="true" />
-          Enter total works to date
+          Works carried out this period
         </h3>
         <p id={`${testIdPrefix}-help`} className="text-xs leading-relaxed text-muted-foreground">
-          Enter the total value of works completed since the start of the contract, before deductions — <strong className="font-semibold text-foreground">not the payment you want to authorise today.</strong>
-        </p>
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          <strong className="font-medium text-foreground">First certificate:</strong> enter all works completed so far.{" "}
-          <strong className="font-medium text-foreground">Later certificates:</strong> include works already certified.
-          {" "}For example, €10,000 HT previously completed + €4,000 HT of new works = €14,000 HT to enter.
+          Enter the value of the works done since the last certificate, before holdback and other deductions. Works already certified are added automatically.
         </p>
       </div>
       <p className="text-xs font-medium">Edit either amount in euros. The other is converted automatically using TVA.</p>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className={`rounded-lg border p-3 ${basis === "ht" ? "border-[#0B2545]/40 bg-background" : "border-border bg-background/70"}`}>
-          <label htmlFor={`${testIdPrefix}-ht`} className="block text-xs font-semibold">Gross Works HT (Cumulative)</label>
+          <label htmlFor={`${testIdPrefix}-ht`} className="block text-xs font-semibold">Works this period HT</label>
           <p id={`${testIdPrefix}-ht-help`} className="mb-2 mt-1 text-xs text-muted-foreground">Excluding TVA · {basis === "ht" ? "your entered amount" : "converted; edit to enter HT instead"}</p>
           <Input
             id={`${testIdPrefix}-ht`}
@@ -124,7 +137,7 @@ export function AutomaticTvaFields({
           />
         </div>
         <div className={`rounded-lg border p-3 ${basis === "ttc" ? "border-[#0B2545]/40 bg-background" : "border-border bg-background/70"}`}>
-          <label htmlFor={`${testIdPrefix}-ttc`} className="block text-xs font-semibold">Gross Works TTC (Cumulative)</label>
+          <label htmlFor={`${testIdPrefix}-ttc`} className="block text-xs font-semibold">Works this period TTC</label>
           <p id={`${testIdPrefix}-ttc-help`} className="mb-2 mt-1 text-xs text-muted-foreground">Including TVA · {basis === "ttc" ? "your entered amount" : "converted; edit to enter TTC instead"}</p>
           <Input
             id={`${testIdPrefix}-ttc`}
@@ -141,6 +154,26 @@ export function AutomaticTvaFields({
         </div>
       </div>
 
+      {currentPeriod && (
+        <div
+          className="rounded-lg border border-dashed border-[#0B2545]/20 px-3 py-2 text-xs"
+          data-testid={`${testIdPrefix}-cumulative-check`}
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-2 text-muted-foreground">
+            <span>
+              Works already certified
+              {currentPeriod.priorCertificateRef ? ` (up to ${currentPeriod.priorCertificateRef})` : " (none yet)"}
+            </span>
+            <span className="tabular-nums"><Amount value={Number(currentPeriod.priorCumulativeHt)} denomination="HT" /></span>
+          </div>
+          <div className="mt-1 flex flex-wrap items-baseline justify-between gap-2 font-semibold">
+            <span>Total works to date, after this certificate</span>
+            <span className="tabular-nums"><Amount value={Number(currentPreview!.works.amountHt)} denomination="HT" /></span>
+          </div>
+          <p className="mt-1 text-muted-foreground">Calculated for checking only; not editable.</p>
+        </div>
+      )}
+
       <div className="rounded-lg border border-[#0B2545]/20 bg-[#0B2545]/5 p-3" role="status" aria-live="polite" aria-atomic="true">
         <p className="text-xs font-semibold">Payment to authorise · net payable TTC</p>
         {currentPreview ? (
@@ -153,7 +186,7 @@ export function AutomaticTvaFields({
           </p>
         )}
         <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-          For this certificate only, after previous net certified amounts, applicable deductions and releases, and TVA. Calculated automatically; not editable.
+          For this certificate only: works this period, minus holdback and other deductions, plus TVA. Calculated automatically; not editable.
         </p>
       </div>
 
@@ -192,10 +225,13 @@ export function AutomaticTvaFields({
               </p>
             </div>
              <div>
-               <TechnicalLabel>TVA on gross works</TechnicalLabel>
+               <TechnicalLabel>TVA on this period's works</TechnicalLabel>
               <p className="mt-0.5 text-[12px] font-semibold">
                 <Amount
-                   value={deriveTvaAmount(Number(preview.works.amountHt), Number(preview.works.amountTtc))}
+                   value={deriveTvaAmount(
+                     Number(preview.works.period?.amountHt ?? preview.works.amountHt),
+                     Number(preview.works.period?.amountTtc ?? preview.works.amountTtc),
+                   )}
                   denomination="TVA"
                 />
               </p>

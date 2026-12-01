@@ -269,6 +269,7 @@ describe("project-scoped certificate reference allocation", () => {
         body: JSON.stringify({
           contractorId: contractorIds[1],
           contextDevisId: devisIds[3],
+          manualExceptionReason: "Test: no contractor invoice is available for this period.",
           dateIssued: "2026-09-09",
           totalWorksAmount: "100.00",
           totalWorksAmountBasis: "ht",

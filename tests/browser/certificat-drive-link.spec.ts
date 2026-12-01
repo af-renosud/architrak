@@ -61,6 +61,7 @@ async function createCertificat(
 ): Promise<SeededCert> {
   return postOk<SeededCert>(api, `/api/projects/${projectId}/certificats`, {
     contractorId,
+    manualExceptionReason: "E2E seed: no contractor invoice for this period.",
     totalWorksHt: "1000.00",
     pvMvAdjustment: "0.00",
     previousPayments: "0.00",

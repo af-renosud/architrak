@@ -338,6 +338,7 @@ describe("acompte certificat without invoice — full lifecycle", () => {
     const res = await post(`/api/projects/${projectId}/certificats`, {
       contractorId,
       totalWorksHt: "6000.00",
+      manualExceptionReason: "Test: no contractor invoice is available for this period.",
     });
     expect(res.status).toBe(201);
     const cert = await res.json();
@@ -686,6 +687,7 @@ describe("acompte certificat without invoice — full lifecycle", () => {
       const certRes = await post(`/api/projects/${projectId}/certificats`, {
         contractorId: freshContractor.id,
         totalWorksHt: "1000.00",
+        manualExceptionReason: "Test: no contractor invoice is available for this period.",
       });
       expect(certRes.status).toBe(201);
       const cert = await certRes.json();

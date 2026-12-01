@@ -240,13 +240,16 @@ export function CertificatPanel({
       }
     })();
   };
+  // Task #874 — labels say where the figures come from. Without an approved
+  // invoice the button opens the project's creation router (deposit,
+  // invoices awaiting review, or the reasoned manual exception).
   const createLabel = hasInvoiceSources
     ? eligibleInvoices.length === 1
-      ? "Review invoice source"
-      : `Review ${eligibleInvoices.length} invoice sources`
+      ? "Certify invoice"
+      : `Certify ${eligibleInvoices.length} invoices`
     : isSupplier
       ? "No eligible invoices"
-      : "Create in project";
+      : "New certificate";
 
   return (
     <LuxuryCard className="p-3 space-y-2" data-testid={`panel-certificat-${devisId}`}>

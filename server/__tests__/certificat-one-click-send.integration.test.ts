@@ -144,6 +144,7 @@ describe("POST /api/projects/:projectId/certificats/:certId/send — one-click d
         netToPayTtc: "1200.00",
         tvaAmount: "200.00",
         status: "sent",
+        manualExceptionReason: "Test: no contractor invoice is available for this period.",
       }),
     });
     expect(res.status).toBe(400);

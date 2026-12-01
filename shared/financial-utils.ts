@@ -494,3 +494,26 @@ export function numberToFrenchWords(n: number): string {
 
   return result.trim();
 }
+
+/**
+ * Net already certified through (and including) a prior progress certificat,
+ * expressed on the same basis as `previousPayments`: gross certified works
+ * less cumulative retenue/prorata. Its own `netToPayHt` was reduced by the
+ * deposit recovered that period and raised by any holdback released, so both
+ * are added back / removed here; otherwise the next certificat would pay the
+ * recovered deposit back to the contractor (the waterfall only subtracts the
+ * CURRENT period's recoupment).
+ */
+export function priorNetCertifiedThrough(prior: {
+  previousPayments: string | null;
+  netToPayHt: string | null;
+  periodAcompteRecoupment: string | null;
+  retenueReleaseAmount: string | null;
+}): number {
+  return roundCurrency(
+    (parseFloat(prior.previousPayments ?? "0") || 0) +
+      (parseFloat(prior.netToPayHt ?? "0") || 0) +
+      (parseFloat(prior.periodAcompteRecoupment ?? "0") || 0) -
+      (parseFloat(prior.retenueReleaseAmount ?? "0") || 0),
+  );
+}

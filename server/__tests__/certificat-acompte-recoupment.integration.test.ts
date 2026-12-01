@@ -111,6 +111,7 @@ async function createCert(totalWorksHt: string) {
     body: JSON.stringify({
       contractorId,
       totalWorksHt,
+      manualExceptionReason: "Test: no contractor invoice is available for this period.",
       // Injection attempt — server-derived, must be stripped by Zod.
       cumulativeAcompteRecoupment: "9999.00",
       periodAcompteRecoupment: "9999.00",
@@ -185,7 +186,7 @@ describe("paid-acompte recoupment through create + seal", () => {
       const res = await fetch(`${base}/api/projects/${projectId}/certificats`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ contractorId: c2.id, totalWorksHt: "1000.00" }),
+        body: JSON.stringify({ contractorId: c2.id, totalWorksHt: "1000.00", manualExceptionReason: "Test: no contractor invoice is available for this period." }),
       });
       expect(res.status).toBe(201);
       const cert = (await res.json()) as Record<string, string>;
