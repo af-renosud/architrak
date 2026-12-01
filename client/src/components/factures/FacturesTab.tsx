@@ -36,6 +36,7 @@ import { InvoiceDepositContext, InvoiceAmountCalculationHint, InvoiceRequestConf
 import { InvoiceRequestResolutionDialog } from "./InvoiceRequestResolutionDialog";
 import { InvoiceRequestResolutionHistory } from "./InvoiceRequestResolutionHistory";
 import { LinkExistingCertificateDialog } from "./LinkExistingCertificateDialog";
+import { openPendingTab, showPdfInTab } from "@/lib/pdf-blob-tab";
 
 // Task #413 — fetch a generated PDF (slow: rendered on demand) and open it in
 // a new tab, keeping a spinner on the button while it generates.
@@ -47,27 +48,14 @@ function usePdfDownload() {
     setPendingKey(key);
     // Open the tab synchronously inside the click's user activation —
     // popup blockers reject window.open after an async wait.
-    const tab = window.open("", "_blank");
+    const tab = openPendingTab();
     try {
       const res = await fetch(url);
       if (!res.ok) {
         const err = await res.json().catch(() => ({ message: "PDF generation failed" }));
         throw new Error(err.message || "PDF generation failed");
       }
-      const blob = await res.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      if (tab && !tab.closed) {
-        tab.location.href = blobUrl;
-      } else {
-        // Popup was blocked anyway — fall back to a direct download.
-        const a = document.createElement("a");
-        a.href = blobUrl;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-      }
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+      showPdfInTab(await res.blob(), filename, tab);
     } catch (error) {
       if (tab && !tab.closed) tab.close();
       toast({

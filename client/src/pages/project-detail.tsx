@@ -39,6 +39,7 @@ import { ProjectContactEditor } from "@/components/projects/ProjectContactEditor
 import { BlockedAction, focusActionTarget } from "@/components/ui/blocked-action";
 import { certificateSendRequirements } from "@/components/certificats/certificate-action-requirements";
 import { CreateMultiCertificatDialog, FacturesTab } from "@/components/factures/FacturesTab";
+import { openPendingTab, showPdfInTab } from "@/lib/pdf-blob-tab";
 import {
   CertificateCreationRouter,
   resolveCertificateCreationOptions,
@@ -1104,9 +1105,11 @@ export default function ProjectDetail() {
 
   const previewCertPdf = async (certId: number) => {
     setPreviewingCertId(certId);
+    const tab = openPendingTab();
     try {
       const res = await fetch(`/api/certificats/${certId}/preview`, { method: "POST" });
       if (!res.ok) {
+        if (tab && !tab.closed) tab.close();
         const body = await res.json().catch(() => ({ message: "Preview failed" }));
         // Task #225 — banking-gate blocker. The server returns 422 with
         // code BANKING_DETAILS_MISSING and the French user message.
@@ -1131,11 +1134,9 @@ export default function ProjectDetail() {
         }
         throw new Error(body.message);
       }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      window.open(url, "_blank");
-      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      showPdfInTab(await res.blob(), `certificat-${certId}-preview.pdf`, tab);
     } catch (err: unknown) {
+      if (tab && !tab.closed) tab.close();
       toast({ title: "Preview failed", description: err instanceof Error ? err.message : "Unknown error", variant: "destructive" });
     } finally {
       setPreviewingCertId(null);
