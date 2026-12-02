@@ -1150,7 +1150,7 @@ export async function getActiveModel(): Promise<{ provider: string; modelId: str
       };
     }
   } catch {}
-  return { provider: "gemini", modelId: "gemini-2.5-flash" };
+  return { provider: "gemini", modelId: "gemini-3.5-flash" };
 }
 
 async function parseWithGemini(
@@ -2121,7 +2121,9 @@ async function getDenseCompletenessFallbackModelId(): Promise<string | null> {
       return upgradeRetiredModel("gemini", configured.modelId);
     }
   } catch {}
-  return env.GEMINI_API_KEY ? "gemini-2.5-pro" : null;
+  // Dec 2026 comparison on real project documents: 2.5 Pro timed out on an
+  // 11-page devis; 3.5 Flash read every document correctly.
+  return env.GEMINI_API_KEY ? "gemini-3.5-flash" : null;
 }
 
 // Task #350 — chunked extraction. Long PDFs are split into contiguous chunks
@@ -2380,7 +2382,7 @@ async function parseDocumentWithinBudget(
   const _hasGeminiKey = deps.hasGeminiKey ?? hasGeminiKey;
   const _getGeminiFallbackModelId =
     deps.getGeminiFallbackModelId
-    ?? (() => "gemini-2.5-flash");
+    ?? (() => "gemini-3.5-flash");
   const _pdfToImagesWithCoverage: (buf: Buffer) => Promise<{ images: Buffer[]; pdfPageCount: number | null }> =
     deps.pdfToImagesWithCoverage
       ?? (deps.pdfToImages

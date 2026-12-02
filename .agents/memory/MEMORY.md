@@ -98,4 +98,4 @@
 - [Guided certificate creation](guided-certificate-creation.md) — invoice-first, reasoned manual exception; carry prior deposit recovery forward; period chain needs dated, non-backdated certs.
 - [Document running notes](document-notes.md) — per-devis/invoice internal thread, append-only, author-only withdraw; never client/contractor-facing.
 - [Certificat PDF layout](certificat-pdf-layout.md) — payment-first 3 pages; acompte scoped to its Devis; Prince named pages need their own border; IBAN/BIC stay red.
-- [Gemini extraction behaviour](gemini-call-timeout-classification.md) — no responseSchema on main extraction (2.5-pro hangs); signal-only cancel; app prefers ARCHI-OUVRO key.
+- [Gemini extraction behaviour](gemini-call-timeout-classification.md) — no responseSchema on main extraction; signal-only cancel; ARCHI-OUVRO key; 3.5 Flash chosen by benchmark.

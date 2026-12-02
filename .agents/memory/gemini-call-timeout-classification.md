@@ -22,3 +22,10 @@ fallback ran.
 prepaid credit is exhausted. Replacing that secret did not take effect; the app prefers
 GEMINI_API_KEY_ARCHI_OUVRO (ARCHI-OUVRO project). Check which project a key bills to through an
 API-key error from a disabled Google API (the reply names the consumer project number).
+
+**Model choice (2026-12-02, user approved):** document reading uses gemini-3.5-flash (also the
+dense-completeness second pass and the Gemini fallback). In a 9-document comparison against
+reviewed totals it scored 9/9 with correct lines; 2.5 Pro timed out once, 2.5 Flash invented
+lines, gpt-4o made line errors on scans, 3.1 Pro preview returned wrong-shaped JSON (5/9).
+gpt-5.x fails in parseWithOpenAI (likely `max_tokens` vs `max_completion_tokens`).
+The production model is a DB setting (ai_model_settings.document_parsing), chosen in Settings.
