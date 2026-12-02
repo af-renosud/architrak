@@ -1,18 +1,24 @@
 ---
-name: Gemini per-call timeout classification
-description: Why provider SDK timeouts must never be passed alongside our own per-call timer
+name: Gemini extraction call behaviour
+description: Timeouts, response schemas and keys for Gemini document extraction; read before touching parseWithGemini
 ---
-Rule: cancel Gemini calls only through our own AbortSignal (`{ signal }`), never by also
-passing the SDK a `timeout` (per request or in getGenerativeModel request options).
-Any provider "abort" error is a retryable deadline, not an outage.
+Rules:
+1. Cancel Gemini calls only through our own AbortSignal (`{ signal }`). Never also pass the SDK a
+   `timeout`. Any provider "abort" error is a retryable deadline, not an outage.
+2. Main document extraction uses JSON mode WITHOUT a Gemini `responseSchema`. The zod decoder is
+   the trust boundary, the same as on the OpenAI path.
+3. A Gemini `responseSchema` whose properties are all optional lets models return near-empty
+   objects (`{documentType, tvaRate}`) that decode as a "successful" parse. Any Gemini schema
+   must list its fields in `required` (and use nullable for absent values).
 
-**Why:** with both timers set to the same limit, the SDK fired first and threw
-`GoogleGenerativeAIAbortError`, which got classified "provider_unavailable" and
-non-transient. So there was no retry and no OpenAI fallback, and a scanned situation invoice
-(gemini-2.5-pro needed more than 60s) parked with a false "AI provider unavailable" message
-(2026-12-02). gpt-4o read the same scan in seconds.
+**Why:** measured 2026-12-02 on three documents. gemini-2.5-pro + the extraction schema never
+answered within 230s, even on a simple 4-page devis. Without the schema it answered correctly
+in 12–50s, with line counts matching earlier extractions. gemini-2.5-flash + the schema
+returned near-empty JSON in about 2s; adding `required` fixed it. The SDK's own timer threw
+GoogleGenerativeAIAbortError, which was misclassified as "provider_unavailable", so no OpenAI
+fallback ran.
 
-**How to apply:** Gemini extraction calls get a longer per-call limit (2.5 Pro reasons
-first). A deadline is not retried on Gemini, so the remaining 8-minute budget is left
-for the OpenAI fallback. Scanned copier PDFs have no text layer, so text-layer
-cross-checks give no help on them.
+**Keys:** the old GEMINI_API_KEY secret belongs to a Google project the owner cannot access, whose
+prepaid credit is exhausted. Replacing that secret did not take effect; the app prefers
+GEMINI_API_KEY_ARCHI_OUVRO (ARCHI-OUVRO project). Check which project a key bills to through an
+API-key error from a disabled Google API (the reply names the consumer project number).

@@ -337,7 +337,13 @@ const envSchema = z.object({
 
 export type Env = z.infer<typeof envSchema>;
 
-const parsed = envSchema.safeParse(process.env);
+// The ARCHI-OUVRO Gemini key (project 199455302304, prepaid credit) takes
+// precedence: the older GEMINI_API_KEY secret points at a project whose
+// prepaid credit is exhausted and which the owner cannot manage.
+const parsed = envSchema.safeParse({
+  ...process.env,
+  GEMINI_API_KEY: process.env.GEMINI_API_KEY_ARCHI_OUVRO || process.env.GEMINI_API_KEY,
+});
 
 if (!parsed.success) {
   // Log key NAMES only — never values. Each issue path is the env var name.
