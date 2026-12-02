@@ -208,6 +208,7 @@ test.describe("Translation edits survive tab switching (task #364)", () => {
       const conflictIndicator = page.getByText(/edited elsewhere|changed elsewhere/i);
 
       const openTranslationTab = async () => {
+        await page.getByTestId("tab-quotations").click();
         await page.getByTestId("tab-devis").click();
         await page.getByTestId(`row-devis-toggle-${s!.devisId}`).click();
         await page.getByTestId(`tab-translation-${s!.devisId}`).click();

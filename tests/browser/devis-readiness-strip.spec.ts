@@ -223,6 +223,7 @@ test.describe("Devis readiness strip (task #374)", () => {
 
       const page = await context.newPage();
       await page.goto(`${APP_URL}/projets/${s.projectId}`);
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
 
       // -------- Mode B devis: approved + draft translation --------

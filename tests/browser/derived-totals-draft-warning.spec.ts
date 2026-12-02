@@ -137,6 +137,7 @@ test.describe("Draft review — derived-totals warning is visible (task #339)", 
 
       const page = await context.newPage();
       await page.goto(`/projets/${seeded.projectId}`);
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
 
       // The draft row exposes the Review draft quick action.

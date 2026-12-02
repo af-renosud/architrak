@@ -142,6 +142,7 @@ test.describe("Certificat — status flips to Sent end-to-end (task #555)", () =
 
         // ── 1. Send via the project Communications tab ──────────────────────
         await page.goto(`/projets/${project.id}`);
+        await page.getByTestId("tab-inbox").click();
         await page.getByTestId("tab-communications").click();
 
         const sendBtn = page.getByTestId(`button-send-cert-${cert.id}`);
@@ -175,6 +176,7 @@ test.describe("Certificat — status flips to Sent end-to-end (task #555)", () =
 
         // ── 3. Project Certificats tab — badge shows SENT ───────────────────
         await page.goto(`/projets/${project.id}`);
+        await page.getByTestId("tab-payments").click();
         await page.getByTestId("tab-certificats").click();
 
         const tabCard = page.getByTestId(`card-certificat-tab-${cert.id}`);
@@ -195,6 +197,7 @@ test.describe("Certificat — status flips to Sent end-to-end (task #555)", () =
         ).not.toBeVisible();
 
         // ── 4. Devis CertificatPanel — badge shows Sent ─────────────────────
+        await page.getByTestId("tab-quotations").click();
         await page.getByTestId("tab-devis").click();
         await page.getByTestId(`row-devis-toggle-${devis.id}`).click();
 

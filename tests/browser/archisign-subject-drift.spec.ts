@@ -314,6 +314,7 @@ test.describe("Archisign subjectApplied=false drift — toast, badge, admin page
 
       const page = await context.newPage();
       await page.goto(`/projets/${seeded.projectId}`);
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
 
       // Expand the devis row so the SigningPanel renders, then drive the

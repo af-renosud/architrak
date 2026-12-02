@@ -140,6 +140,7 @@ test.describe("Communications log — devis context email outcome (task #261)", 
       // ---------- Project-detail Communications tab ----------
       const projPage = await context.newPage();
       await projPage.goto(`/projets/${projectId}`);
+      await projPage.getByTestId("tab-inbox").click();
       await projPage.getByTestId("tab-communications").click();
       const projCard = projPage.getByTestId(`card-comm-${commId}`);
       await expect(projCard).toBeVisible();

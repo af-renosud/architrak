@@ -289,6 +289,7 @@ test.describe("Resend context email button — SigningPanel recovery flow (task 
 
       const page = await context.newPage();
       await page.goto(`/projets/${seeded.projectId}`);
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
 
       // ---- 1. Devis A (failed row): warning + button render ---------------

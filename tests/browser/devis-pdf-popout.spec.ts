@@ -115,6 +115,7 @@ test.describe("Devis PDF pop-out viewer (task #191)", () => {
       context.on("page", (p) => newPages.push(p.url()));
 
       await page.goto(`/projets/${s.projectId}`);
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
 
       const devisId = s.devis.id;
@@ -141,6 +142,7 @@ test.describe("Devis PDF pop-out viewer (task #191)", () => {
         [`stub/${uniq}.pdf`, `stub-${uniq}.pdf`, devisId],
       );
       await page.reload();
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
       await page.getByTestId(`row-devis-toggle-${devisId}`).click();
 
@@ -356,6 +358,7 @@ test.describe("Devis PDF pop-out viewer (task #191)", () => {
       });
 
       await page.goto(`/projets/${s.projectId}`);
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
       await page.getByTestId(`row-devis-toggle-${devisId}`).click();
 
@@ -544,6 +547,7 @@ test.describe("Devis PDF pop-out viewer (task #191)", () => {
       });
 
       await page.goto(`/projets/${s.projectId}`);
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
       await page.getByTestId(`row-devis-toggle-${devisId}`).click();
       await page.getByTestId(`button-view-pdf-${devisId}`).click();

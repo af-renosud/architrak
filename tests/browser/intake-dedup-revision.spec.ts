@@ -268,6 +268,7 @@ test("same-ref same-total different-lines intake document parks for revision rev
     // -----------------------------------------------------------------------
     await devLogin(page.request, email);
     await page.goto(`/projets/${projectId}`);
+    await page.getByTestId("tab-inbox").click();
     await page.getByTestId("tab-intake").click();
 
     const docCard = page.getByTestId(`card-intake-doc-${docId}`);

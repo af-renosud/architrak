@@ -111,6 +111,7 @@ test.describe("Devis — lapsing portal-link banner (task #95)", () => {
 
       const page = await context.newPage();
       await page.goto(`/projets/${seeded.projectId}`);
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
       await page.getByTestId(`row-devis-toggle-${seeded.devisId}`).click();
 

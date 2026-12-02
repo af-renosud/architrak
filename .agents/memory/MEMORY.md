@@ -99,3 +99,4 @@
 - [Document running notes](document-notes.md) — per-devis/invoice internal thread, append-only, author-only withdraw; never client/contractor-facing.
 - [Certificat PDF layout](certificat-pdf-layout.md) — payment-first 3 pages; acompte scoped to its Devis; Prince named pages need their own border; IBAN/BIC stay red.
 - [Gemini extraction behaviour](gemini-call-timeout-classification.md) — no responseSchema on main extraction; signal-only cancel; ARCHI-OUVRO key; 3.5 Flash chosen by benchmark.
+- [Project stage tabs](project-stage-tabs.md) — 5 stage tabs host old screens as sub-views keyed by historical ?tab= values; URL is source of truth; never break email links.

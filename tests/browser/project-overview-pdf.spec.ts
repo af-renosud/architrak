@@ -174,6 +174,7 @@ test.describe("Project financial overview PDF (Task #413)", () => {
       // --- 5. UI: buttons in the Factures tab ---
       const page = await context.newPage();
       await page.goto(`/projets/${projectId}`);
+      await page.getByTestId("tab-payments").click();
       await page.getByTestId("tab-factures").click();
       await expect(page.getByTestId("button-project-overview-pdf")).toBeVisible();
       await expect(page.getByTestId(`button-client-package-facture-${invWithPdf.id}`)).toBeVisible();

@@ -154,6 +154,7 @@ test.describe("Unsent certificats — dashboard alert + devis panel (task #539)"
 
       // ── 3. Project certificat tab + detail recovery ─────────────────────
       await page.goto(`/projets/${project.id}`);
+      await page.getByTestId("tab-payments").click();
       await page.getByTestId("tab-certificats").click();
       const certCard = page.getByTestId(`card-certificat-tab-${cert.id}`);
       await expect(certCard.getByTestId(`badge-cert-not-emailed-tab-${cert.id}`)).toBeVisible();
@@ -166,6 +167,7 @@ test.describe("Unsent certificats — dashboard alert + devis panel (task #539)"
       await page.keyboard.press("Escape");
 
       // ── 4. Devis certificat section ─────────────────────────────────────
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
       await page.getByTestId(`row-devis-toggle-${devis.id}`).click();
       await expect(page.getByTestId(`panel-certificat-${devis.id}`)).toBeVisible();

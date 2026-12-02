@@ -110,6 +110,7 @@ test.describe("Devis line items — inline-edit French description", () => {
 
       const page = await context.newPage();
       await page.goto(`/projets/${data.projectId}`);
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
       await page.getByTestId(`row-devis-toggle-${data.devisId}`).click();
 

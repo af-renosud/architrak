@@ -149,6 +149,7 @@ test("human project confirmation unlocks deposit review and routes the invoice e
 
     await devLogin(page.request, email);
     await page.goto(`/projets/${projectId}`);
+    await page.getByTestId("tab-inbox").click();
     await page.getByTestId("tab-intake").click();
     await expect(page.getByTestId(`button-confirm-intake-project-${docId}`)).toBeVisible();
     await page.getByTestId(`button-confirm-intake-project-${docId}`).click();
@@ -217,7 +218,7 @@ test("human project confirmation unlocks deposit review and routes the invoice e
     expect(Number(application.rows[0].invoice_gross_ttc)).toBe(2490);
     expect(Number(application.rows[0].invoice_net_payable_ttc)).toBe(1002);
 
-    await page.getByTestId("tab-resume").click();
+    await page.getByTestId("tab-overview").click();
     await expect(page.getByTestId("text-total-certified")).toContainText("2");
     await expect(page.getByTestId("text-total-reste")).toContainText("0");
     await expect(page.getByTestId(`text-acompte-applied-${devisId}`)).toContainText("1");

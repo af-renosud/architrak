@@ -213,6 +213,7 @@ test.describe("Anchored working-line toggle (task #363)", () => {
 
       const page = await context.newPage();
       await page.goto(`${APP_URL}/projets/${s.projectId}`);
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
       await page.getByTestId(`row-devis-toggle-${D}`).click();
 

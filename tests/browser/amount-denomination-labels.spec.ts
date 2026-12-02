@@ -179,6 +179,7 @@ test.describe("Amount denomination labels (task #579)", () => {
       await expect(page.getByTestId("text-project-name")).toBeVisible();
 
       // Click the Certificats tab.
+      await page.getByTestId("tab-payments").click();
       await page.getByTestId("tab-certificats").click();
 
       // Wait for the seeded certificat card to appear.
@@ -253,7 +254,7 @@ test.describe("Amount denomination labels (task #579)", () => {
       await expect(page.getByTestId("text-project-name")).toBeVisible();
 
       // Click the résumé tab explicitly (it may already be active, that's fine).
-      await page.getByTestId("tab-resume").click();
+      await page.getByTestId("tab-overview").click();
 
       // ── 1. "Total Contracted" card shows TTC label ──────────────────
       const contractedCard = page.getByTestId("card-total-contracted");

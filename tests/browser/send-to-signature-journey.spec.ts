@@ -327,6 +327,7 @@ test.describe("Send-to-signature journey — stepper → SigningPanel dialog →
 
       const page = await context.newPage();
       await page.goto(`/projets/${seeded.projectId}`);
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
 
       // Expand the devis row so the stepper + SigningPanel render.

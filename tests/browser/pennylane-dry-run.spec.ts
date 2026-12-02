@@ -227,7 +227,7 @@ test.describe("Pennylane — Invoice (dry-run) end-to-end push chain (task #219)
       await page.goto(`/projets/${seeded.projectId}?tab=honoraires`);
 
       // Land on the Honoraires tab and surface the Outstanding panel.
-      await page.getByTestId("tab-honoraires").click();
+      await page.getByTestId("tab-fees").click();
       const row = page.getByTestId(`row-outstanding-entry-${seeded.feeEntryId}`);
       await expect(row).toBeVisible({ timeout: 10_000 });
 

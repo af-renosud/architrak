@@ -55,6 +55,7 @@ test("drag-and-drop on the intake card: highlight, upload, and unsupported rejec
   // Share auth with the page context.
   await devLogin(page.request, "dnd-e2e@renosud.com");
   await page.goto(`/projets/${projectId}`);
+  await page.getByTestId("tab-inbox").click();
   await page.getByTestId("tab-intake").click();
 
   const card = page.getByTestId("card-intake-upload");

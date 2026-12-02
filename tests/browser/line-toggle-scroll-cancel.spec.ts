@@ -215,6 +215,7 @@ async function jumpToTranslation(
 ) {
   const D = s.devisId;
   await page.goto(`${APP_URL}/projets/${s.projectId}`);
+  await page.getByTestId("tab-quotations").click();
   await page.getByTestId("tab-devis").click();
   await page.getByTestId(`row-devis-toggle-${D}`).click();
   await expect(page.locator(`#line-anchor-lines-${D}-1`)).toBeVisible();

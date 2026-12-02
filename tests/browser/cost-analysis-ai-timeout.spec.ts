@@ -164,6 +164,7 @@ async function cleanup(db: Client, s: Seed | null) {
 /** Navigate to the devis translation tab and open the cost-analysis card. */
 async function openCostAnalysisCard(page: Page, s: Seed) {
   await page.goto(`${APP_URL}/projets/${s.projectId}`);
+  await page.getByTestId("tab-quotations").click();
   await page.getByTestId("tab-devis").click();
   await page.getByTestId(`row-devis-toggle-${s.devisId}`).click();
   await page.getByTestId(`tab-translation-${s.devisId}`).click();

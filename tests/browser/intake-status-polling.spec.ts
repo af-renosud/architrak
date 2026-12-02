@@ -76,6 +76,7 @@ test("intake badge transitions pending → analyzing → analyzed via polling, t
 
     await devLogin(page.request, "intake-poll-e2e@renosud.com");
     await page.goto(`/projets/${projectId}`);
+    await page.getByTestId("tab-inbox").click();
     await page.getByTestId("tab-intake").click();
 
     // Plant a marker on window — if the page ever reloads, it vanishes.

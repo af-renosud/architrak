@@ -190,6 +190,7 @@ test.describe("Devis — quick-action Facture / Avenant buttons (task #97)", () 
 
       const page = await context.newPage();
       await page.goto(`/projets/${active.projectId}`);
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
 
       const sId = active.small.id;
@@ -277,6 +278,7 @@ test.describe("Devis — quick-action Facture / Avenant buttons (task #97)", () 
       // ---------- 5b. Archived project: quick buttons DISABLED ----------
       const archPage = await context.newPage();
       await archPage.goto(`/projets/${archived.projectId}`);
+      await archPage.getByTestId("tab-quotations").click();
       await archPage.getByTestId("tab-devis").click();
       const archDevisId = archived.devis.id;
       const archFacture = archPage.getByTestId(`button-quick-upload-invoice-${archDevisId}`);

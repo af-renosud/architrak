@@ -89,6 +89,7 @@ test.describe("Devis — same-reference replacement (task #593)", () => {
 
       const page = await context.newPage();
       await page.goto(`/projets/${projectId}`);
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
 
       // 1. Both rows carry the duplicate-reference banner.

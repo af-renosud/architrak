@@ -146,6 +146,7 @@ test.describe("Contractor question portal — end-to-end", () => {
 
       const page = await archCtx.newPage();
       await page.goto(`/projets/${data.projectId}`);
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
       await page.getByTestId(`row-devis-toggle-${data.devisId}`).click();
 
@@ -166,6 +167,7 @@ test.describe("Contractor question portal — end-to-end", () => {
       const checkId = checksAfterFlag[0].id;
 
       await page.reload();
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
       await page.getByTestId(`row-devis-toggle-${data.devisId}`).click();
       await expect(page.getByTestId(`section-checks-${data.devisId}`)).toBeVisible();
@@ -267,6 +269,7 @@ test.describe("Contractor question portal — end-to-end", () => {
       // The architect-side panel needs to refetch — refresh the row so the
       // resolve button (only shown for awaiting_architect) appears.
       await page.reload();
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
       await page.getByTestId(`row-devis-toggle-${data.devisId}`).click();
       const resolveBtn = page.getByTestId(`button-resolve-check-${checkId}`);

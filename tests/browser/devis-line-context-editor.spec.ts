@@ -223,6 +223,7 @@ test.describe("Per-line context editor (task #296)", () => {
 
       const page = await context.newPage();
       await page.goto(`${APP_URL}/projets/${s.projectId}`);
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
       await page.getByTestId(`row-devis-toggle-${s.devisId}`).click();
       await page.getByTestId(`tab-translation-${s.devisId}`).click();
@@ -246,6 +247,7 @@ test.describe("Per-line context editor (task #296)", () => {
 
       // Reload → content renders back into the editor.
       await page.reload();
+      await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
       await page.getByTestId(`row-devis-toggle-${s.devisId}`).click();
       await page.getByTestId(`tab-translation-${s.devisId}`).click();

@@ -70,7 +70,7 @@ test("quotation detail matches dashboard when certified includes a no-invoice op
     const page = await context.newPage();
     await page.goto(`/projets/${projectId}`);
 
-    await page.getByTestId("tab-resume").click();
+    await page.getByTestId("tab-overview").click();
     const dashboardRow = page.getByTestId(`card-devis-summary-${devisId}`);
     await expect(dashboardRow).toBeVisible();
     let dashboardCertified = dashboardRow.getByText("Certified").locator("..");
@@ -78,22 +78,25 @@ test("quotation detail matches dashboard when certified includes a no-invoice op
     expect(normaliseMoney(await dashboardCertified.innerText())).toContain("0,00€TTC");
     expect(normaliseMoney(await dashboardRemaining.innerText())).toContain("2490,00€TTC");
 
+    await page.getByTestId("tab-quotations").click();
     await page.getByTestId("tab-devis").click();
     await page.getByTestId(`row-devis-toggle-${devisId}`).click();
     expect(normaliseMoney(await page.getByTestId(`text-devis-detail-certified-${devisId}`).innerText())).toBe("0,00€TTC");
     expect(normaliseMoney(await page.getByTestId(`text-devis-detail-remaining-${devisId}`).innerText())).toBe("2490,00€TTC");
 
+    await page.getByTestId("tab-payments").click();
     await page.getByTestId("tab-certificats").click();
     await page.getByTestId(`button-advance-cert-tab-${certificatId}`).click();
     await expect(page.getByTestId(`card-certificat-tab-${certificatId}`).getByText("READY", { exact: true })).toBeVisible();
 
-    await page.getByTestId("tab-resume").click();
+    await page.getByTestId("tab-overview").click();
     await expect.poll(async () => normaliseMoney(await dashboardCertified.innerText())).toContain("1488,00€TTC");
     dashboardCertified = dashboardRow.getByText("Certified").locator("..");
     dashboardRemaining = dashboardRow.getByText("Remaining").locator("..");
     expect(normaliseMoney(await dashboardCertified.innerText())).toContain("1488,00€TTC");
     expect(normaliseMoney(await dashboardRemaining.innerText())).toContain("1002,00€TTC");
 
+    await page.getByTestId("tab-quotations").click();
     await page.getByTestId("tab-devis").click();
     await page.getByTestId(`row-devis-toggle-${devisId}`).click();
     const detail = page.getByTestId(`card-devis-detail-financial-${devisId}`);

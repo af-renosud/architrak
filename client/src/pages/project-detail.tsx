@@ -1,7 +1,8 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { ArchitectInvoiceBadge } from "@/components/certificats/ArchitectInvoiceSection";
 import { useInvoiceAwareCertificatSend } from "@/hooks/use-invoice-aware-certificat-send";
 import { AppLayout } from "@/components/layout/AppLayout";
+import { ProjectNeedsAttentionStrip, ProjectStageTabs } from "@/components/project/ProjectStageTabs";
 import { SectionHeader } from "@/components/ui/section-header";
 import { LuxuryCard } from "@/components/ui/luxury-card";
 import { StatusBadge } from "@/components/ui/status-badge";
@@ -15,10 +16,20 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Link, useParams, useSearch } from "wouter";
+import { Link, useLocation, useParams, useSearch } from "wouter";
+import {
+  defaultSubView,
+  isProjectPrimaryTab,
+  isProjectSubView,
+  primaryTabOf,
+  projectTabSearch,
+  resolveProjectSubView,
+  type ProjectPrimaryTab,
+  type ProjectSubView,
+} from "./project-tabs";
 import { useToast } from "@/hooks/use-toast";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -412,7 +423,6 @@ export default function ProjectDetail() {
     const n = raw ? Number(raw) : NaN;
     return Number.isFinite(n) && n > 0 ? n : null;
   })();
-  const deepLinkTab = searchParams.get("tab");
   const deepLinkPvMarcheId = (() => {
     const raw = searchParams.get("pvMarche");
     const n = raw ? Number(raw) : NaN;
@@ -425,20 +435,21 @@ export default function ProjectDetail() {
     const n = raw ? Number(raw) : NaN;
     return Number.isFinite(n) && n > 0 ? n : null;
   })();
-  const [activeTab, setActiveTab] = useState<string>(
-    deepLinkTab && deepLinkTab.length > 0
-      ? deepLinkTab
-      : deepLinkDevisId
-        ? "devis"
-        : deepLinkInvoiceId
-          ? "factures"
-          : "resume",
-  );
-  // Internal intake/destination links can change only the search string while
-  // this same project component stays mounted.
-  useEffect(() => {
-    setActiveTab(deepLinkTab || (deepLinkDevisId ? "devis" : deepLinkInvoiceId ? "factures" : "resume"));
-  }, [projectId, deepLinkTab, deepLinkDevisId, deepLinkInvoiceId]);
+  // Five stage tabs host the original screens as sub-views; the address is
+  // the single source of truth so refresh, back and shared links work, and
+  // every historical `?tab=` value resolves through the same mapping.
+  const [, navigate] = useLocation();
+  const activeTab: ProjectSubView = resolveProjectSubView(searchParams);
+  const activePrimary = primaryTabOf(activeTab);
+  const lastSubViewRef = useRef<Partial<Record<ProjectPrimaryTab, ProjectSubView>>>({});
+  lastSubViewRef.current[activePrimary] = activeTab;
+  const setActiveTab = (target: string) => {
+    let sub: ProjectSubView | null = null;
+    if (isProjectSubView(target)) sub = target;
+    else if (isProjectPrimaryTab(target)) sub = lastSubViewRef.current[target] ?? defaultSubView(target);
+    if (!sub || sub === activeTab) return;
+    navigate(`/projets/${projectId}${projectTabSearch(sub, new URLSearchParams(window.location.search))}`);
+  };
   const deepLinkCheckId = (() => {
     const raw = searchParams.get("check");
     const n = raw ? Number(raw) : NaN;
@@ -602,6 +613,10 @@ export default function ProjectDetail() {
     queryKey: projectScopedKey(projectId, "communications"),
     enabled: !!project,
   });
+
+  const commsNeedingActionCount = projectComms?.filter(
+    (c) => c.status === "draft" || c.status === "queued" || c.status === "failed",
+  ).length ?? 0;
 
   const { data: reminders } = useQuery<PaymentReminder[]>({
     queryKey: projectScopedKey(projectId, "reminders"),
@@ -1308,13 +1323,6 @@ export default function ProjectDetail() {
                   title="View project financial summary"
                   className="rounded-sm hover:underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-4"
                   data-testid="link-project-summary"
-                  onClick={(event) => {
-                    // Tab changes are local state: navigating to the same URL
-                    // alone would not reset a manually selected tab.
-                    if (event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
-                      setActiveTab("resume");
-                    }
-                  }}
                 >
                   {project.name}
                 </Link>
@@ -1508,62 +1516,27 @@ export default function ProjectDetail() {
         />
 
         <Tabs value={activeTab} onValueChange={setActiveTab} data-testid="tabs-project-detail">
-          <TabsList className="h-auto min-h-10 w-full flex-nowrap overflow-x-auto justify-start gap-1 md:flex-wrap [&>button]:shrink-0">
-            <TabsTrigger value="resume" data-testid="tab-resume">
-              <BarChart3 size={12} className="mr-1" />
-              Financial Summary
-            </TabsTrigger>
-            <TabsTrigger value="intake" data-testid="tab-intake">
-              <Inbox size={12} className="mr-1" />
-              Intake
-            </TabsTrigger>
-            <TabsTrigger value="planning-envelope" data-testid="tab-planning-envelope">
-              <FileCheck size={12} className="mr-1" />
-              Planning Envelope
-            </TabsTrigger>
-            <TabsTrigger value="devis" data-testid="tab-devis">
-              <FileText size={12} className="mr-1" />
-              Devis
-            </TabsTrigger>
-            <TabsTrigger value="factures" data-testid="tab-factures">
-              <Receipt size={12} className="mr-1" />
-              Factures
-            </TabsTrigger>
-            <TabsTrigger value="review" data-testid="tab-review">
-              <AlertTriangle size={12} className="mr-1" />
-              Review{accountingStatus && accountingStatus.needsReviewCount > 0 ? ` (${accountingStatus.needsReviewCount})` : ""}
-            </TabsTrigger>
-            <TabsTrigger value="lots" data-testid="tab-lots">
-              <Layers size={12} className="mr-1" />
-              Lots
-            </TabsTrigger>
-            {project.hasMarche && (
-              <TabsTrigger value="marche" data-testid="tab-marche">
-                <ScrollText size={12} className="mr-1" />
-                Marché
-              </TabsTrigger>
-            )}
-            <TabsTrigger value="certificats" data-testid="tab-certificats">
-              <Award size={12} className="mr-1" />
-              Certificats
-            </TabsTrigger>
-            <TabsTrigger value="honoraires" data-testid="tab-honoraires">
-              <Coins size={12} className="mr-1" />
-              Honoraires
-            </TabsTrigger>
-            {hasAnyDocs && (
-              <TabsTrigger value="documents" data-testid="tab-documents">
-                <FileText size={12} className="mr-1" />
-                Pièces jointes{orphanDocCount > 0 ? ` (${orphanDocCount})` : ""}
-              </TabsTrigger>
-            )}
-            <TabsTrigger value="communications" data-testid="tab-communications">
-              <MessageSquare size={12} className="mr-1" />
-              Communications {projectComms && projectComms.length > 0 ? `(${projectComms.length})` : ""}
-            </TabsTrigger>
-          </TabsList>
+          <ProjectStageTabs
+            active={activeTab}
+            onSelect={setActiveTab}
+            visibility={{ hasMarche: !!project.hasMarche, hasDocuments: hasAnyDocs }}
+            counts={{
+              review: accountingStatus?.needsReviewCount ?? 0,
+              documents: orphanDocCount,
+              communications: projectComms?.length ?? 0,
+              communicationsNeedingAction: commsNeedingActionCount,
+            }}
+          />
 
           <TabsContent value="resume">
+            <ProjectNeedsAttentionStrip
+              items={[
+                { view: "review", label: "Items to review", count: accountingStatus?.needsReviewCount ?? 0 },
+                ...(hasAnyDocs ? [{ view: "documents" as const, label: "Unfiled attachments", count: orphanDocCount }] : []),
+                { view: "communications", label: "Communications needing action", count: commsNeedingActionCount },
+              ]}
+              onSelect={setActiveTab}
+            />
             {financialSummary ? (
               <div className="space-y-6">
                 <DesignContractCard projectId={project.id} />

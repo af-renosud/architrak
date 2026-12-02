@@ -166,6 +166,7 @@ test.describe("Manual certificat TVA preview ordering", () => {
       // Project detail entry point: switching HT → TTC yields the same
       // authoritative pair, and a slower old amount cannot replace the latest.
       await page.goto(`/projets/${seeded.projectId}`);
+      await page.getByTestId("tab-payments").click();
       await page.getByTestId("tab-certificats").click();
       await page.getByTestId("button-new-cert-tab").click();
       const contextButton = page.getByTestId(`button-certificat-context-${seeded.devis20Id}`);
