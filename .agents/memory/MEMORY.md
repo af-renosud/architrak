@@ -98,3 +98,4 @@
 - [Guided certificate creation](guided-certificate-creation.md) — invoice-first, reasoned manual exception; carry prior deposit recovery forward; period chain needs dated, non-backdated certs.
 - [Document running notes](document-notes.md) — per-devis/invoice internal thread, append-only, author-only withdraw; never client/contractor-facing.
 - [Certificat PDF layout](certificat-pdf-layout.md) — payment-first 3 pages; acompte scoped to its Devis; Prince named pages need their own border; IBAN/BIC stay red.
+- [Gemini call timeout classification](gemini-call-timeout-classification.md) — SDK abort at 60s is misread as provider_unavailable (no retry/fallback); scans are readable.
