@@ -13,4 +13,7 @@ Page 1 shows only this certificat's scope; appendices carry context and are expl
 - Acompte percentage is printed only when % × devis HT reproduces net HT to the cent.
 - Prince named pages (`page: appendixA`) do not inherit `@page` border/margins — declare them on each named page. Footer label per page comes from these named pages.
 - IBAN/BIC stay red (#B23A48) — tested requirement, overrides the mockup's navy.
+- For acompte certificats the IBAN-mismatch gate checks only the acompte's own Devis (user-accepted consequence of the scoping).
+- Never claim retention as "agreed"; warnings stay: certificates = authorisations not payments, invoices ≠ certificates, pending Devis ≠ liabilities, historical works never change the amount payable.
+- Page 1 of a progress certificat is tight: many Devis in scope may spill onto a second page — check real multi-Devis renders after layout edits.
 - Shared helpers used by the project-overview PDF (excluded commitments / external works HTML) are left untouched; certificat renders its own.
