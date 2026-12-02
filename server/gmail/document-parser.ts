@@ -1,5 +1,5 @@
 import { createHash as quotationHash } from "node:crypto";
-import { boundedExtractionCall, decodeExtractionResponse, extractionFailure, ExtractionResponseError, withExtractionBudget } from "./extraction-response";
+import { boundedExtractionCall, decodeExtractionResponse, extractionFailure, ExtractionResponseError, GEMINI_EXTRACTION_CALL_MS, isProviderAbort, withExtractionBudget } from "./extraction-response";
 import OpenAI from "openai";
 import { GoogleGenerativeAI, SchemaType, type ResponseSchema } from "@google/generative-ai";
 import { storage } from "../storage";
@@ -37,6 +37,7 @@ export function isTransientGeminiError(err: unknown): boolean {
   const status = (err as { status?: unknown } | null)?.status;
   if (typeof status === "number") return TRANSIENT_HTTP_STATUSES.has(status);
   if (err instanceof ExtractionResponseError || err instanceof SyntaxError) return true;
+  if (isProviderAbort(err)) return true;
   const msg = err instanceof Error ? err.message : String(err);
   if (!msg) return false;
   if (msg.startsWith("Financial admission context temporarily unavailable")) return true;
@@ -1459,10 +1460,12 @@ async function parseWithGemini(
 
   return retry(
     async () => {
-      const result = await boundedExtractionCall((_signal, timeout) => model.generateContent([
+      // Cancel via our signal only: if the SDK runs its own timer with the
+      // same limit it fires first and its abort is misread as an outage.
+      const result = await boundedExtractionCall((signal) => model.generateContent([
         buildDocumentExtractionPrompt(pageTexts),
         ...imageParts,
-      ], { timeout }));
+      ], { signal }), GEMINI_EXTRACTION_CALL_MS);
       const text = result.response.text();
       return decodeExtractionResponse(text, result.response.candidates?.[0]?.finishReason) as unknown as ParsedDocument;
     },
@@ -1472,7 +1475,10 @@ async function parseWithGemini(
       maxMs: 6000,
       factor: 3,
       jitter: true,
-      shouldRetry: isTransientGeminiError,
+      // A timed-out call is not retried on Gemini: another long attempt would
+      // consume the budget the OpenAI fallback needs. The caller falls back.
+      shouldRetry: (err) => isTransientGeminiError(err)
+        && !(err instanceof ExtractionResponseError && err.code === "deadline"),
       onRetry: (err, attempt) => {
         const msg = err instanceof Error ? err.message : String(err);
         console.warn(`[document-parser] Gemini transient error on attempt ${attempt}, retrying: ${msg}`);
@@ -1973,8 +1979,8 @@ async function recoverPlanningSummaryWithGemini(
   }));
   return retry(
     async () => {
-      const result = await boundedExtractionCall((_signal, timeout) =>
-        model.generateContent([prompt, ...imageParts], { timeout }));
+      const result = await boundedExtractionCall((signal) =>
+        model.generateContent([prompt, ...imageParts], { signal }), GEMINI_EXTRACTION_CALL_MS);
       if (result.response.candidates?.[0]?.finishReason !== "STOP") throw new ExtractionResponseError("truncated_response");
       return JSON.parse(result.response.text()) as unknown;
     },
@@ -2949,12 +2955,12 @@ async function parseDocumentWithinBudget(
             const model = getGeminiClient().getGenerativeModel({
               model: id,
               generationConfig: { temperature: 0, responseMimeType: "application/json" },
-            }, { timeout: 120_000 });
-            const response = await boundedExtractionCall((_signal, timeout) => model.generateContent([
+            });
+            const response = await boundedExtractionCall((signal) => model.generateContent([
               buildDocumentExtractionPrompt(),
               "Preserve every printed product reference verbatim in its description. A '(suite)' block continues the same product, even across pages. Never merge equal-price products or transfer specifications between references.",
               { inlineData: { mimeType: "application/pdf", data: pdf.toString("base64") } },
-            ], { timeout }));
+            ], { signal }), 120_000);
             return decodeExtractionResponse(response.response.text(), response.response.candidates?.[0]?.finishReason) as unknown as ParsedDocument;
           });
           const candidate = await recover(pdfBuffer, modelId);

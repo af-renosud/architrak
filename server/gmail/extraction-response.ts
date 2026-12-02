@@ -61,6 +61,7 @@ export class ExtractionResponseError extends Error {
 export function extractionFailure(error: unknown, stage = "ai_response", chunk?: number) {
   const message = error instanceof Error ? error.message : String(error);
   const code = error instanceof ExtractionResponseError ? error.code
+    : isProviderAbort(error) ? "deadline"
     : /402|prepayment credits|billing|quota.*exceed/i.test(message) ? "provider_billing"
     : /401|403|API key/i.test(message) ? "provider_access"
     : /\[400|\[404|image too large/i.test(message) ? "provider_input"
@@ -97,8 +98,20 @@ export function decodeExtractionResponse(content: string, finishReason?: string 
   return Object.fromEntries(Object.entries(parsed.data).filter(([, v]) => v != null));
 }
 
+/**
+ * Provider SDKs report their own cancellation as an "abort" (e.g. the Gemini
+ * SDK's GoogleGenerativeAIAbortError). That is a time limit, not an outage:
+ * it must classify as a retryable deadline so the fallback provider runs.
+ */
+export function isProviderAbort(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return /abort/i.test(error.name) || /request aborted|operation was aborted/i.test(error.message);
+}
+
 export const EXTRACTION_BUDGET_MS = 8 * 60_000;
 export const EXTRACTION_CALL_MS = 60_000;
+/** Gemini 2.5 Pro reasons before answering; dense scanned pages exceed 60s. */
+export const GEMINI_EXTRACTION_CALL_MS = 180_000;
 const context = new AsyncLocalStorage<{ deadline: number; controller: AbortController }>();
 
 export async function withExtractionBudget<T>(fn: () => Promise<T>, budgetMs = EXTRACTION_BUDGET_MS): Promise<T> {
@@ -116,11 +129,14 @@ export async function withExtractionBudget<T>(fn: () => Promise<T>, budgetMs = E
   });
 }
 
-export async function boundedExtractionCall<T>(fn: (signal: AbortSignal, timeout: number) => Promise<T>): Promise<T> {
+export async function boundedExtractionCall<T>(
+  fn: (signal: AbortSignal, timeout: number) => Promise<T>,
+  callMs = EXTRACTION_CALL_MS,
+): Promise<T> {
   const state = context.getStore();
-  const remaining = state ? state.deadline - Date.now() : EXTRACTION_CALL_MS;
+  const remaining = state ? state.deadline - Date.now() : callMs;
   if (remaining <= 0 || state?.controller.signal.aborted) throw new ExtractionResponseError("deadline");
-  const timeout = Math.min(remaining, EXTRACTION_CALL_MS);
+  const timeout = Math.min(remaining, callMs);
   const controller = new AbortController();
   const abort = () => controller.abort();
   state?.controller.signal.addEventListener("abort", abort, { once: true });
@@ -129,6 +145,13 @@ export async function boundedExtractionCall<T>(fn: (signal: AbortSignal, timeout
     return await Promise.race([fn(controller.signal, timeout), new Promise<never>((_, reject) => {
       timer = setTimeout(() => { controller.abort(); reject(new ExtractionResponseError("deadline")); }, timeout);
     })]);
+  } catch (error) {
+    // Whatever the provider throws once our deadline has cancelled the
+    // request is a timeout, never a provider outage.
+    if (controller.signal.aborted && !(error instanceof ExtractionResponseError)) {
+      throw new ExtractionResponseError("deadline");
+    }
+    throw error;
   } finally {
     if (timer) clearTimeout(timer);
     controller.abort();

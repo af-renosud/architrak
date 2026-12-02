@@ -33,3 +33,21 @@ describe("AI response trust boundary", () => {
     expect(quotationAmountsUnavailable({amountHt:0,amountTtc:0,manualIntakeReviewRequired:true,aiExtractedData:{}})).toBe(true);
   });
 });
+
+describe("provider time limits", () => {
+  it("classifies a Gemini SDK abort as a retryable deadline, not an outage", async () => {
+    const { extractionFailure } = await import("../gmail/extraction-response");
+    const { isTransientGeminiError } = await import("../gmail/document-parser");
+    const sdkAbort = Object.assign(
+      new Error("[GoogleGenerativeAI Error]: Request aborted when fetching https://x/gemini-2.5-pro:generateContent: This operation was aborted"),
+      { name: "GoogleGenerativeAIAbortError" },
+    );
+    expect(extractionFailure(sdkAbort).code).toBe("deadline");
+    expect(isTransientGeminiError(sdkAbort)).toBe(true);
+  });
+  it("reports a deadline when the provider rejects after our per-call limit cancels it", async () => {
+    await expect(boundedExtractionCall(signal => new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(new Error("This operation was aborted")));
+    }), 10)).rejects.toMatchObject({ code: "deadline" });
+  });
+});
