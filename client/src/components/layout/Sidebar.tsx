@@ -12,8 +12,7 @@ import {
   Settings,
   HelpCircle,
   Search,
-  Mail,
-  MessageSquare,
+  Inbox,
   Database,
   LogOut,
   X,
@@ -25,23 +24,42 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useAuth } from "@/hooks/use-auth";
 import { NotificationBell } from "./NotificationBell";
 import { CalculatorDialog } from "@/components/tools/CalculatorDialog";
+import { useInboxCounts } from "@/hooks/use-inbox-counts";
 import logoPath from "../../../../attached_assets/Generated_Image_February_28__2026_-_3_59PM.jpg-removebg-previe_1772291017667.png";
 
-const navItems = [
-  { path: "/", label: "Dashboard", icon: LayoutDashboard },
-  { path: "/projets", label: "Projects", icon: FolderOpen },
-  { path: "/entreprises", label: "Contractors", icon: Building2 },
-  { path: "/suivi-financier", label: "Financial Tracking", icon: TrendingUp },
-  { path: "/certificats", label: "Certificats", icon: FileCheck },
-  { path: "/honoraires", label: "Honoraires", icon: Coins },
-  { path: "/documents", label: "Documents", icon: Mail },
-  { path: "/communications", label: "Communications", icon: MessageSquare },
-  { path: "/benchmarks", label: "Cost Benchmarks", icon: Database },
+type NavItem = { path: string; label: string; icon: typeof LayoutDashboard; testId: string; match?: string[] };
+
+// Grouped by what the architect is doing: daily work, money, reference.
+// Test ids are explicit so renaming a label never breaks selectors.
+const navGroups: { label: string; items: NavItem[] }[] = [
+  {
+    label: "Work",
+    items: [
+      { path: "/", label: "Today", icon: LayoutDashboard, testId: "dashboard" },
+      { path: "/projets", label: "Projects", icon: FolderOpen, testId: "projects" },
+      { path: "/inbox", label: "Inbox", icon: Inbox, testId: "inbox", match: ["/inbox", "/documents", "/communications"] },
+    ],
+  },
+  {
+    label: "Money",
+    items: [
+      { path: "/certificats", label: "Certificats", icon: FileCheck, testId: "certificats" },
+      { path: "/honoraires", label: "Honoraires", icon: Coins, testId: "honoraires" },
+      { path: "/suivi-financier", label: "Financial Tracking", icon: TrendingUp, testId: "financial-tracking" },
+    ],
+  },
+  {
+    label: "Reference",
+    items: [
+      { path: "/entreprises", label: "Contractors", icon: Building2, testId: "contractors" },
+      { path: "/benchmarks", label: "Cost Benchmarks", icon: Database, testId: "cost-benchmarks" },
+    ],
+  },
 ];
 
-const bottomNavItems = [
-  { path: "/settings", label: "Settings", icon: Settings },
-];
+// Settings closes the Reference section but stays pinned below the tool
+// area (the calculator sits "above Settings" by the user's request).
+const settingsItem: NavItem = { path: "/settings", label: "Settings", icon: Settings, testId: "settings", match: ["/settings", "/admin/ops"] };
 
 interface SidebarProps {
   desktopCollapsed?: boolean;
@@ -74,11 +92,65 @@ export function Sidebar({ desktopCollapsed = false, onDesktopCollapse, collapseM
     refetchInterval: 60_000,
   });
   const outstandingCount = outstanding?.totalCount ?? 0;
+  const inboxCounts = useInboxCounts();
   const hidden = mobileMode ? !mobileOpen : desktopCollapsed;
 
-  const isActive = (path: string) => {
-    if (path === "/") return location === "/";
-    return location.startsWith(path);
+  const isActive = (item: NavItem) => {
+    if (item.path === "/") return location === "/";
+    return (item.match ?? [item.path]).some((prefix) => location.startsWith(prefix));
+  };
+
+  const renderItem = (item: NavItem) => {
+    const active = isActive(item);
+    return (
+      <Link key={item.path} href={item.path} aria-current={active ? "page" : undefined}>
+        <div
+          className={cn(
+            "flex items-center gap-3 px-6 py-2 cursor-pointer transition-colors relative",
+            active
+              ? "bg-white/70 border-r-[3px] border-r-red-500"
+              : "hover-elevate"
+          )}
+          data-testid={`link-nav-${item.testId}`}
+        >
+          <item.icon
+            size={16}
+            strokeWidth={active ? 2 : 1.5}
+            className={cn(
+              active ? "text-[#0C0A09]" : "text-[#7E7F83]"
+            )}
+          />
+          <span
+            className={cn(
+              "text-[12px] uppercase tracking-wide",
+              active
+                ? "font-bold text-[#0C0A09]"
+                : "font-medium text-[#34312D]"
+            )}
+          >
+            {item.label}
+          </span>
+          {item.path === "/honoraires" && outstandingCount > 0 && (
+            <span
+              className="ml-auto inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 rounded-full bg-amber-500 text-white text-[10px] font-bold"
+              data-testid="badge-sidebar-outstanding-fees"
+              title={`${outstandingCount} outstanding architect fee${outstandingCount === 1 ? "" : "s"}`}
+            >
+              {outstandingCount}
+            </span>
+          )}
+          {item.path === "/inbox" && inboxCounts.total > 0 && (
+            <span
+              className="ml-auto inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 rounded-full bg-amber-500 text-white text-[10px] font-bold"
+              data-testid="badge-sidebar-inbox"
+              title={`${inboxCounts.documents} document${inboxCounts.documents === 1 ? "" : "s"} and ${inboxCounts.messages} message${inboxCounts.messages === 1 ? "" : "s"} need action`}
+            >
+              {inboxCounts.total}
+            </span>
+          )}
+        </div>
+      </Link>
+    );
   };
 
   useEffect(() => {
@@ -202,49 +274,17 @@ export function Sidebar({ desktopCollapsed = false, onDesktopCollapse, collapseM
       </div>
 
       <nav className="flex-1 py-2" data-testid="nav-main">
-        {navItems.map((item) => {
-          const active = isActive(item.path);
-          return (
-            <Link key={item.path} href={item.path}>
-              <div
-                className={cn(
-                  "flex items-center gap-3 px-6 py-2 cursor-pointer transition-colors relative",
-                  active
-                    ? "bg-white/70 border-r-[3px] border-r-red-500"
-                    : "hover-elevate"
-                )}
-                data-testid={`link-nav-${item.label.toLowerCase().replace(/\s+/g, "-")}`}
-              >
-                <item.icon
-                  size={16}
-                  strokeWidth={active ? 2 : 1.5}
-                  className={cn(
-                    active ? "text-[#0C0A09]" : "text-[#7E7F83]"
-                  )}
-                />
-                <span
-                  className={cn(
-                    "text-[12px] uppercase tracking-wide",
-                    active
-                      ? "font-bold text-[#0C0A09]"
-                      : "font-medium text-[#34312D]"
-                  )}
-                >
-                  {item.label}
-                </span>
-                {item.path === "/honoraires" && outstandingCount > 0 && (
-                  <span
-                    className="ml-auto inline-flex items-center justify-center min-w-[18px] h-[18px] px-1.5 rounded-full bg-amber-500 text-white text-[10px] font-bold"
-                    data-testid="badge-sidebar-outstanding-fees"
-                    title={`${outstandingCount} outstanding architect fee${outstandingCount === 1 ? "" : "s"}`}
-                  >
-                    {outstandingCount}
-                  </span>
-                )}
-              </div>
-            </Link>
-          );
-        })}
+        {navGroups.map((group) => (
+          <div key={group.label} role="group" aria-labelledby={`nav-group-${group.label.toLowerCase()}`} className="pb-3" data-testid={`nav-group-${group.label.toLowerCase()}`}>
+            <p
+              id={`nav-group-${group.label.toLowerCase()}`}
+              className="px-6 pb-1 pt-1 text-[9px] font-black uppercase tracking-widest text-[#7E7F83]"
+            >
+              {group.label}
+            </p>
+            {group.items.map(renderItem)}
+          </div>
+        ))}
       </nav>
 
       <div className="px-4 pb-4 pt-3" role="group" aria-label="Outils" data-testid="nav-utilities">
@@ -270,37 +310,8 @@ export function Sidebar({ desktopCollapsed = false, onDesktopCollapse, collapseM
       </div>
       <CalculatorDialog open={calculatorOpen} onOpenChange={setCalculatorOpen} triggerRef={calculatorTriggerRef} />
 
-      <div className="px-0 pb-2">
-        {bottomNavItems.map((item) => {
-          const active = isActive(item.path);
-          return (
-            <Link key={item.path} href={item.path}>
-              <div
-                className={cn(
-                  "flex items-center gap-3 px-6 py-2 cursor-pointer transition-colors relative",
-                  active
-                    ? "bg-white/70 border-r-[3px] border-r-red-500"
-                    : "hover-elevate"
-                )}
-                data-testid={`link-nav-${item.label.toLowerCase()}`}
-              >
-                <item.icon
-                  size={16}
-                  strokeWidth={active ? 2 : 1.5}
-                  className={cn(active ? "text-[#0C0A09]" : "text-[#7E7F83]")}
-                />
-                <span
-                  className={cn(
-                    "text-[12px] uppercase tracking-wide",
-                    active ? "font-bold text-[#0C0A09]" : "font-medium text-[#34312D]"
-                  )}
-                >
-                  {item.label}
-                </span>
-              </div>
-            </Link>
-          );
-        })}
+      <div className="pb-2" data-testid="nav-settings">
+        {renderItem(settingsItem)}
       </div>
 
       <div className="px-4 pb-4">

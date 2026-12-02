@@ -16,8 +16,7 @@ import CertificatsPage from "@/pages/certificats";
 import DocumentChainPage from "@/pages/document-chain";
 import Fees from "@/pages/fees";
 import ArchitectFeeInvoices from "@/pages/architect-fee-invoices";
-import EmailDocuments from "@/pages/email-documents";
-import Communications from "@/pages/communications";
+import InboxPage, { InboxRedirect } from "@/pages/inbox";
 import SettingsPage from "@/pages/settings";
 import CostBenchmarks from "@/pages/cost-benchmarks";
 import AdminTransientFailures from "@/pages/admin-transient-failures";
@@ -45,8 +44,9 @@ function Router() {
       <Route path="/devis/:id/document-chain" component={DocumentChainPage} />
       <Route path="/honoraires" component={Fees} />
       <Route path="/honoraires/factures-detectees" component={ArchitectFeeInvoices} />
-      <Route path="/documents" component={EmailDocuments} />
-      <Route path="/communications" component={Communications} />
+      <Route path="/inbox" component={InboxPage} />
+      <Route path="/documents">{() => <InboxRedirect view="documents" />}</Route>
+      <Route path="/communications">{() => <InboxRedirect view="messages" />}</Route>
       <Route path="/benchmarks" component={CostBenchmarks} />
       <Route path="/settings" component={SettingsPage} />
       <Route path="/admin/ops/transient-failures" component={AdminTransientFailures} />

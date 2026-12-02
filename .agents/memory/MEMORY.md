@@ -77,7 +77,7 @@
 - [Validation compatibility](zod-upgrade-compatibility.md) — upgrade form resolvers and schema adapters with Zod; test invalid submissions, not only compilation.
 - [Quotation image controls](quotation-image-controls.md) — Small/Medium/Large presets, no resize handles; preserve proportions and sizing in translated PDFs.
 - [Intake duplicate recovery](intake-duplicate-recovery.md) — a retained upload is not proof of a live workflow record; link the destination and recover explicitly without erasing void history.
-- [Sidebar tools](sidebar-tools.md) — match Archidoc calculator styling and use uniformly sized tiles for future individually requested tools.
+- [Sidebar tools & grouping](sidebar-tools.md) — calculator stays above Settings; Work/Money/Reference groups; old /documents,/communications URLs must keep redirecting to Inbox.
 - [Translation review note privacy](translation-review-note-privacy.md) — item-review notes shown beside translations stay internal/contractor-only, never client content.
 - [Client guide design](client-guide-design.md) — clean architectural sans-serif layout; no invented top logos; preserve payment safeguards.
 - [Workflow blocker guidance](workflow-blocker-guidance.md) — blocked actions explain prerequisites and link to their resolution; never bypass safeguards or auto-submit.

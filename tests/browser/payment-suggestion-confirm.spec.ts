@@ -343,7 +343,9 @@ test.describe("Client payment suggestions — confirm/dismiss (task #476)", () =
       await expect(flipCard).toBeVisible();
       await expect(flipCard).toContainText("SENT");
 
-      await page.getByTestId("link-nav-communications").click();
+      await page.getByTestId("link-nav-inbox").click();
+      // The Inbox remembers the last view used (Messages, opened above).
+      await expect(page.getByTestId("inbox-view-messages")).toBeVisible();
       await page.getByTestId(`button-hub-confirm-${flipSugId}`).click();
       await expect(page.getByTestId(`row-hub-suggestion-${flipSugId}`)).toHaveCount(0);
 

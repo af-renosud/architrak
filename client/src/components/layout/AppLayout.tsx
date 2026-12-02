@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Menu, PanelLeftOpen } from "lucide-react";
 import { useLocation } from "wouter";
 import { Sidebar } from "./Sidebar";
@@ -10,7 +10,18 @@ interface AppLayoutProps {
   children: React.ReactNode;
 }
 
+// A page that hosts other full pages (e.g. the Inbox hosting Documents and
+// Messages) already provides the shell; nested AppLayouts then render only
+// their content so the hosted screens can be reused unchanged.
+const AppLayoutNestingContext = createContext(false);
+
 export function AppLayout({ children }: AppLayoutProps) {
+  const nested = useContext(AppLayoutNestingContext);
+  if (nested) return <>{children}</>;
+  return <AppLayoutShell>{children}</AppLayoutShell>;
+}
+
+function AppLayoutShell({ children }: AppLayoutProps) {
   const [location] = useLocation();
   const isProjectPage = /^\/projets\/[^/]+(?:\/|$)/.test(location);
   const [desktopCollapsed, setDesktopCollapsed] = useState(() => {
@@ -125,7 +136,7 @@ export function AppLayout({ children }: AppLayoutProps) {
           </button>
         </div>
         <div className={cn("mx-auto p-4 pt-16 sm:p-6 sm:pt-16 lg:p-8", !isProjectPage && "max-w-[1600px]")}>
-          {children}
+          <AppLayoutNestingContext.Provider value={true}>{children}</AppLayoutNestingContext.Provider>
         </div>
       </main>
     </div>

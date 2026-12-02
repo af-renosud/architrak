@@ -31,6 +31,8 @@ test("pending-review banner reveals every document needing attention in one clic
     await devLogin(context.request, `attention-e2e-${uniq}@local.test`);
     const page = await context.newPage();
     await page.goto("/documents?filter=needs_project");
+    // The old address forwards to the Inbox Documents view, filter intact.
+    await expect(page).toHaveURL(/\/inbox\?view=documents&filter=needs_project/);
 
     await expect(page.getByTestId(`card-email-doc-${ids.pending}`)).toHaveCount(0);
     await expect(page.getByTestId("button-show-pending-documents")).toContainText("Click to view");
@@ -38,7 +40,7 @@ test("pending-review banner reveals every document needing attention in one clic
     await page.getByTestId("input-search-documents").fill("no matching document");
     await page.getByTestId("button-show-pending-documents").click();
 
-    await expect(page).toHaveURL(/filter=needs_attention/);
+    await expect(page).toHaveURL(/\/inbox\?view=documents&filter=needs_attention/);
     await expect(page.getByTestId("input-search-documents")).toHaveValue("");
     await expect(page.getByTestId(`card-email-doc-${ids.pending}`)).toBeVisible();
     await expect(page.getByTestId(`card-email-doc-${ids.needs_review}`)).toBeVisible();

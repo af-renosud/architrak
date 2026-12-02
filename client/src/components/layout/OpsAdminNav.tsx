@@ -2,7 +2,7 @@ import { Link, useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 
-const OPS_NAV_ITEMS = [
+export const OPS_NAV_ITEMS = [
   { path: "/admin/ops/webhook-dlq", label: "Webhook DLQ" },
   { path: "/admin/ops/mirror-restore", label: "Mirror restore" },
   { path: "/admin/ops/transient-failures", label: "Transient failures" },

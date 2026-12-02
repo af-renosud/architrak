@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Sidebar } from "@/components/layout/Sidebar";
+import { OPS_NAV_ITEMS } from "@/components/layout/OpsAdminNav";
+import { Link } from "wouter";
 import { LuxuryCard } from "@/components/ui/luxury-card";
 import { TechnicalLabel } from "@/components/ui/technical-label";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -172,6 +174,8 @@ export default function SettingsPage() {
           </p>
         </div>
 
+        <OperationsSection />
+
         <div className="mb-6">
           <h2
             className="text-[16px] font-black uppercase tracking-tight mb-1"
@@ -282,6 +286,40 @@ export default function SettingsPage() {
         <FragmentRepairSection />
       </main>
     </div>
+  );
+}
+
+/**
+ * Operator admin pages (queues, recovery, drift). They keep their own
+ * addresses and in-page navigation; Settings is their front door so they
+ * stay out of the main sidebar.
+ */
+function OperationsSection() {
+  return (
+    <section className="mb-8" aria-labelledby="settings-operations-title" data-testid="section-settings-operations">
+      <h2
+        id="settings-operations-title"
+        className="text-[16px] font-black uppercase tracking-tight mb-1"
+        style={{ color: "#0B2545" }}
+      >
+        Operations
+      </h2>
+      <p className="text-[11px] text-muted-foreground mb-4">
+        Retry queues, recovery tools and integration health checks.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {OPS_NAV_ITEMS.map((item) => (
+          <Link
+            key={item.path}
+            href={item.path}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-white px-3 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+            data-testid={`link-settings-ops-${item.path.split("/").pop()}`}
+          >
+            {item.label}
+          </Link>
+        ))}
+      </div>
+    </section>
   );
 }
 

@@ -296,7 +296,7 @@ function GmailStatusBar({
 
       {needsAttentionCount > 0 && (
         <Link
-          href="/documents?filter=needs_attention"
+          href="/inbox?view=documents&filter=needs_attention"
           className="flex items-center gap-1.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300 underline ml-1 hover:no-underline"
           data-testid="link-email-docs-need-attention"
         >

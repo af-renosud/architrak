@@ -11,7 +11,7 @@ import { Client } from "pg";
  * asserts:
  *   - the Gmail status bar on the dashboard shows the needs-project badge
  *     with the correct count;
- *   - clicking the badge deep-links to /documents?filter=needs_project and
+ *   - clicking the badge deep-links to /inbox?view=documents&filter=needs_attention and
  *     the queue is pre-filtered to the unassigned needs_review doc.
  *
  * REQUIRES the server to be booted with ENABLE_DEV_LOGIN_FOR_E2E=true.
@@ -44,19 +44,19 @@ test("dashboard badge counts unassigned needs_review email docs and deep-links t
     await devLogin(page.request, "e2e@renosud.com");
 
     await page.goto("/");
-    const badgeLink = page.getByTestId("link-email-docs-need-project");
+    const badgeLink = page.getByTestId("link-email-docs-need-attention");
     await expect(badgeLink).toBeVisible();
     // Count is >= 1 (the seeded row); other unassigned docs may exist.
-    const badge = page.getByTestId("badge-email-docs-need-project");
+    const badge = page.getByTestId("badge-email-docs-need-attention");
     const count = Number(await badge.innerText());
     expect(count).toBeGreaterThanOrEqual(1);
 
     await badgeLink.click();
-    await expect(page).toHaveURL(/\/documents\?filter=needs_project/);
+    await expect(page).toHaveURL(/\/inbox\?view=documents&filter=needs_attention/);
     // The seeded unassigned needs_review doc is visible in the filtered queue.
     await expect(page.getByText("E2E badge devis")).toBeVisible();
-    // The status filter reflects the deep-linked "Needs Project" mode.
-    await expect(page.getByTestId("select-status-filter")).toContainText("Needs Project");
+    // The status filter reflects the deep-linked "Needs Attention" mode.
+    await expect(page.getByTestId("select-status-filter")).toContainText("Needs Attention");
   } finally {
     await db.query(`DELETE FROM email_documents WHERE email_message_id = $1`, [SEED_MSG_ID]);
     await db.end();
