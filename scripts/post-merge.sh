@@ -44,7 +44,10 @@ run_or_classify "backfill-contractor-identifiers" \
 # away at the historic backlog without blowing the AI budget. Set the env var
 # to 0 to disable the post-deploy run entirely (e.g. when running a manual
 # bulk pass out-of-band).
-PAGE_HINT_BACKFILL_LIMIT="${PAGE_HINT_BACKFILL_LIMIT:-25}"
+# Default 0 in post-merge: dense devis are now extracted one page per AI call,
+# so even a small batch blew the post-merge time limit. Run it out-of-band
+# (PAGE_HINT_BACKFILL_LIMIT=25 bash scripts/post-merge.sh) when wanted.
+PAGE_HINT_BACKFILL_LIMIT="${PAGE_HINT_BACKFILL_LIMIT:-0}"
 if [ "$PAGE_HINT_BACKFILL_LIMIT" -gt 0 ] 2>/dev/null; then
   # Task #126: replaced the previous `|| echo` swallow with the
   # classify-or-fail wrapper. Schema errors (column-not-exist) abort
