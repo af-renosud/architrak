@@ -229,12 +229,9 @@ app.use((req, res, next) => {
     console.error("[PennylaneQueue] failed to start sweepers:", err);
   }
 
-  // Task #230 — background intake ingest & auto-routing sweeper. Drains
-  // pending intake_jobs (dedup → classify → route) and self-heals
-  // transient failures. Always safe to start.
+  // Inbox v5: the intake auto-analysis/auto-routing sweeper is retired —
+  // inbox documents are filed only by an explicit architect action.
   try {
-    const { startIntakeJobSweeper } = await import("./services/intake/ingest-queue.service");
-    startIntakeJobSweeper();
     const { startQuotationRescrapeSweeper } = await import("./services/quotation-rescrape-jobs");
     startQuotationRescrapeSweeper();
   } catch (err) {

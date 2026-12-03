@@ -70,6 +70,7 @@ export interface MigrationArtifact {
  * migration. Set the flag on every new data-only DML backfill.
  */
 export const MIGRATION_ARTIFACTS: readonly MigrationArtifact[] = [
+  { tag: "0163_inbox_cleanup", artifact: { kind: "data_only", reason: "one-shot removal of 32 owner-reviewed parked/duplicate inbox cards by explicit id, guarded per row; no schema change", rerunnable: true } },
   { tag: "0162_document_notes", artifact: { kind: "all", artifacts: [
     { kind: "table", table: "document_notes" },
     { kind: "constraint", table: "document_notes", constraint: "document_notes_one_subject" },

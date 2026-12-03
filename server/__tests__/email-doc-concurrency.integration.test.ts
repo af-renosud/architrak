@@ -207,12 +207,10 @@ describe("processEmailDocument — double-filing guards (Task #312)", () => {
     expect(storageSpy.createProjectDocument).not.toHaveBeenCalled();
     expect(objectStorageSpy.uploadDocument).not.toHaveBeenCalled();
   });
-  it("keeps an avoir typed and out of invoice processing even on force rescue", async () => {
+  it("ignores an avoir entirely, even on force rescue (gate v5)", async () => {
     transcription.text = "FACTURE D'AVOIR 123\nFamille Smith\nTotal TTC 120";
     seedEmailDoc();
     await processEmailDocument(1, { bypassPrefilter: true });
-    expect(state.emailDocs.get(1)?.documentType).toBe("credit_note");
-    expect(state.emailDocs.get(1)?.extractionStatus).toBe("needs_review");
     expect(storageSpy.createProjectDocument).not.toHaveBeenCalled();
   });
   it("files the attachment exactly once when two servers race on the same doc", async () => {

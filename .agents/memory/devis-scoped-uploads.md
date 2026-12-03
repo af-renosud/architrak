@@ -13,3 +13,9 @@ Invoices and situations can be uploaded directly inside the devis they belong to
 - Ignore everything else silently.
 - No automatic devis linking and no recovery workflows. The architect files each document under a quotation, and the AI reads it only at filing time.
 - The parked and duplicate intake history was approved for deletion. Keep any shared PDF files that other records still use.
+
+**Inbox filing contracts (learned in review, 2026-12-03):**
+- Creating a quotation from the inbox must enqueue reconciliation, exactly like the in-project upload, or the quotation stays provisional.
+- Honoraires cards are handed to the existing detected-fee-invoice review queue (captured with the intake id); confirmation still happens there.
+- processInvoiceUpload reports a persisted invoice needing review as 409 with top-level `invoiceId` (durable, so file the card). A 503 means a retryable continuation, so the card stays open.
+- Admission is two writes (email row, then card). A retry must repair a missing card rather than skip it. Filing claims older than the lease are treated as free.

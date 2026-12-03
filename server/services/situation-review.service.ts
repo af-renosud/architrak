@@ -152,6 +152,8 @@ export async function createDraftSituationFromParsed(args: {
   storageKey: string;
   /** Provenance for the source PDF; defaults to the intake router. */
   uploadedBy?: string;
+  /** Inbox filing: retain the inbox row as the PDF's provenance. */
+  sourceIntakeDocumentId?: number | null;
   atomicRoute?: {
     intakeDocumentId: number;
     contentFingerprint: string;
@@ -162,7 +164,7 @@ export async function createDraftSituationFromParsed(args: {
     intakeNote: string;
   };
 }): Promise<{ situation: Situation; lines: SituationLine[] }> {
-  const { devis, parsed, fileName, storageKey, atomicRoute, uploadedBy = "intake-auto" } = args;
+  const { devis, parsed, fileName, storageKey, atomicRoute, uploadedBy = "intake-auto", sourceIntakeDocumentId = null } = args;
   if (devis.invoicingMode !== "mode_b") {
     throw new SituationReviewError("Situation review requires a mode_b (line-item) devis", 422);
   }
@@ -288,7 +290,7 @@ export async function createDraftSituationFromParsed(args: {
     sourceStorageKey: storageKey,
     sourceFileName: fileName,
     sourceUploadedBy: uploadedBy,
-    sourceIntakeDocumentId: null,
+    sourceIntakeDocumentId,
     confirmed: false,
   });
 

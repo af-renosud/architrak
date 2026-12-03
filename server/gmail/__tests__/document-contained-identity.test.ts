@@ -80,7 +80,7 @@ describe("claimed processing document identity boundary", () => {
     await processEmailDocument(901, { bypassPrefilter: true });
     expect(storage.setEmailDocumentRetryState).toHaveBeenCalledWith(901, expect.objectContaining({
       extractionStatus: "financial_excluded",
-      notes: expect.stringContaining("No registered"),
+      notes: expect.stringContaining("No live client or project name"),
     }));
     expect(storage.createProjectDocument).not.toHaveBeenCalled();
     expect(uploadDocument).not.toHaveBeenCalled();

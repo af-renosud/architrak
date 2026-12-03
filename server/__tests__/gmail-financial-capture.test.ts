@@ -18,6 +18,10 @@ vi.mock("../storage", () => ({
     createEmailDocument: vi.fn(async (doc: any) => { fixture.saved.push(doc); return { ...doc, id: 1 }; }),
   },
 }));
+vi.mock("../services/intake/inbox.service", () => ({
+  createInboxItemFromEmailDocument: vi.fn(async () => undefined),
+  ensureInboxItemForEmailDocument: vi.fn(async () => true),
+}));
 vi.mock("../storage/object-storage", () => ({
   uploadDocument: vi.fn(async () => "email/retained.pdf"),
   isObjectStorageConfigured: vi.fn(() => true),
@@ -33,6 +37,8 @@ vi.mock("../gmail/financial-pdf-triage", async importOriginal => {
 import { processMessage, GMAIL_PDF_QUERY } from "../gmail/monitor";
 import { triageFinancialPdf } from "../gmail/financial-pdf-triage";
 import { uploadDocument } from "../storage/object-storage";
+import { createInboxItemFromEmailDocument, ensureInboxItemForEmailDocument } from "../services/intake/inbox.service";
+import { storage } from "../storage";
 
 function gmail(htmlOnly = false, sent = false, multiple = false): gmail_v1.Gmail {
   const textPart = { mimeType: htmlOnly ? "text/html" : "text/plain", body: {
@@ -59,47 +65,48 @@ beforeEach(() => {
   fixture.attachmentTexts = {};
   fixture.text = "FACTURE 123\nTotal HT 1000\nTotal TTC 1200";
 });
-describe("real multipart capture boundary", () => {
-  it("qualifies each attachment separately despite shared email and named filenames", async () => {
+describe("real multipart capture boundary (inbox v5)", () => {
+  it("qualifies each attachment separately and drops the non-qualifying one silently", async () => {
     fixture.attachmentTexts["%PDF-1.7 attachment"] = "DEVIS 123\nJean Martin\nTTC 120";
     fixture.attachmentTexts["%PDF-1.7 other"] = "FACTURE 456\nTotal TTC 300";
     await processMessage(gmail(false, false, true), "mixed", false, 1);
-    expect(fixture.saved.map(doc => doc.extractionStatus)).toEqual(["pending"]);
+    expect(fixture.saved.map(doc => doc.extractionStatus)).toEqual(["completed"]);
+    expect(fixture.saved[0]).toMatchObject({ projectId: 1, documentType: "quotation", storageKey: "email/retained.pdf" });
     expect(uploadDocument).toHaveBeenCalledTimes(1);
-    expect(fixture.saved.every(doc => doc.storageKey)).toBe(true);
+    expect(createInboxItemFromEmailDocument).toHaveBeenCalledWith(expect.objectContaining({ id: 1 }), "devis", expect.any(String));
   });
   it("keeps Sent fee-invoice coverage and applies the same content gate", async () => {
     expect(GMAIL_PDF_QUERY).not.toContain("-in:sent");
     fixture.text = "FACTURE D'HONORAIRES\nClient : Jean Martin\nTotal HT 1000\nTTC 1200";
     await processMessage(gmail(false, true), "sent-fee", false, 1);
-    expect(fixture.saved[0].extractionStatus).toBe("pending");
+    expect(fixture.saved[0].extractionStatus).toBe("completed");
     expect(fixture.saved[0].extractedData.financialTriage.decision.projectId).toBe(1);
+    expect(createInboxItemFromEmailDocument).toHaveBeenCalledWith(expect.anything(), "honoraires", expect.any(String));
     fixture.text = "CERTIFICAT DE PAIEMENT\nJean Martin\nFACTURE 123\nTotal TTC 1200";
     await processMessage(gmail(false, true), "sent-echo", false, 1);
     expect(fixture.saved).toHaveLength(1);
   });
-  it.each([false, true])("parks PDF with identity only in multipart email body (HTML=%s)", async htmlOnly => {
+  it.each([false, true])("ignores a PDF whose identity is only in the email body (HTML=%s)", async htmlOnly => {
     await processMessage(gmail(htmlOnly), "message", false, 1);
     expect(fixture.saved).toHaveLength(0);
     expect(uploadDocument).not.toHaveBeenCalled();
   });
-  it.each(["ocr", "projects"])("retains attachment for automatic retry after a temporary %s outage", async dependency => {
+  it.each(["ocr", "projects"])("throws so the message retries after a temporary %s outage", async dependency => {
     fixture.ocrFailure = dependency === "ocr"; fixture.lookupFailure = dependency === "projects";
-    await processMessage(gmail(), "message", false, 1);
-    const doc = fixture.saved[0];
-    expect(doc.extractionStatus).toBe("pending");
-    expect(doc.storageKey).toBe("email/retained.pdf");
-    expect(doc.extractedData.financialTriage.emailText).toContain("Jean Martin");
-    fixture.ocrFailure = false; fixture.lookupFailure = false;
-    const recovered = await triageFinancialPdf(Buffer.from("%PDF-1.7 fixture"),
-      doc.extractedData.financialTriage.emailText, [{ id: 1, name: "Villa Martin", clientName: "Jean Martin" }],
-      doc.extractedData.financialTriage);
-    expect(recovered.decision.status).toBe("financial_excluded");
+    await expect(processMessage(gmail(), "message", false, 1)).rejects.toThrow(/will retry/);
+    expect(fixture.saved).toHaveLength(0);
+    expect(uploadDocument).not.toHaveBeenCalled();
   });
-  it("parks actual unreadable text, rather than treating it as irrelevant", async () => {
+  it("drops unreadable PDFs without storing anything", async () => {
     fixture.text = "";
     await processMessage(gmail(), "message", false, 1);
-    expect(fixture.saved[0].extractionStatus).toBe("pending");
-    expect(fixture.saved[0].extractedData.financialTriage.decision.status).toBe("financial_unreadable");
+    expect(fixture.saved).toHaveLength(0);
+  });
+  it("repairs a missing inbox card when a retried message finds its email row already stored", async () => {
+    const stored = { id: 9, extractionStatus: "completed", projectId: 1 };
+    vi.mocked(storage.getEmailDocumentByMessageId).mockResolvedValueOnce(stored as never);
+    await processMessage(gmail(), "retried", false, 1);
+    expect(ensureInboxItemForEmailDocument).toHaveBeenCalledWith(stored);
+    expect(uploadDocument).not.toHaveBeenCalled();
   });
 });

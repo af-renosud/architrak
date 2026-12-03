@@ -11,7 +11,13 @@
 // pass per tick (no user iteration) and label everything as user "0".
 
 import { createHash } from "crypto";
-import { emailBodyText, triageFinancialPdf, unreadableFinancialTriage } from "./financial-pdf-triage";
+import { emailBodyText, triageFinancialPdf } from "./financial-pdf-triage";
+import { inboxKindOf, type InboxKind } from "@shared/email-financial-gate";
+import { createInboxItemFromEmailDocument, ensureInboxItemForEmailDocument } from "../services/intake/inbox.service";
+
+const INBOX_KIND_DOCUMENT_TYPE: Record<InboxKind, string> = {
+  devis: "quotation", facture: "invoice", situation: "situation", honoraires: "architect_fee_invoice",
+};
 import { safeErrorDiagnostic } from "../safe-error";
 import { getUncachableGmailClient, isGmailConfigured, isFakeGmailMode } from "./client";
 import { getGmailClientForUser } from "./user-client";
@@ -652,7 +658,11 @@ export async function processMessage(
     const fileName = part.filename || "document.pdf";
 
     const existing = await storage.getEmailDocumentByMessageId(`${messageId}_${fileName}`);
-    if (existing) continue;
+    if (existing) {
+      // Retry after a crash between the email row and its inbox card.
+      await ensureInboxItemForEmailDocument(existing);
+      continue;
+    }
 
     const attachRes = await gmail.users.messages.attachments.get({
       userId: "me",
@@ -680,6 +690,7 @@ export async function processMessage(
     const fingerprint = createHash("sha256").update(buffer).digest("hex");
     const duplicateOf = await storage.getEmailDocumentByFingerprint(fingerprint);
     if (duplicateOf) {
+      await ensureInboxItemForEmailDocument(duplicateOf);
       await storage.appendEmailDocumentSource(duplicateOf.id, {
         emailMessageId: `${messageId}_${fileName}`,
         emailFrom: from,
@@ -695,24 +706,21 @@ export async function processMessage(
     // Deliberate recovery remains possible by uploading the original from Gmail.
     if (await storage.getAppSetting(`pdf_admission_receipt:${fingerprint}`)) continue;
     // Each PDF must qualify on its own contents, never its sender or a sibling attachment.
+    // Inbox v5: only Devis / Facture / Situation / Honoraires naming exactly one
+    // live project are admitted; everything else is dropped silently. A
+    // recognition failure throws so the message is retried on the next poll
+    // (an exception is not proof that the document is irrelevant).
     let financialTriage;
-    let admissionRetry = false;
     try {
       financialTriage = await triageFinancialPdf(buffer, emailText, await storage.getProjects({ includeArchived: true }));
     } catch (error) {
       console.warn("[Gmail Monitor] Financial text recognition failed:", safeErrorDiagnostic(error));
-      financialTriage = unreadableFinancialTriage(buffer, emailText);
-      // Persist the attachment and let the claimed worker retry admission.
-      // An exception is not proof that the document is unreadable or irrelevant.
-      admissionRetry = true;
+      throw new Error(`Text recognition failed for "${fileName}" (message ${messageId}); will retry.`);
     }
-    const captureStatus = admissionRetry || ["eligible", "financial_unreadable"].includes(financialTriage.decision.status) ? "pending" : financialTriage.decision.status;
-
-    // No object or intake row for confirmed irrelevant documents. The caller's
-    // durable processed-message receipt prevents repeated capture from Gmail.
-    if (financialTriage.decision.status === "financial_excluded" ||
-        financialTriage.decision.status === "archived_project_candidate") continue;
-    const storageKey = await uploadDocument(null, fileName, buffer, "application/pdf");
+    const decision = financialTriage.decision;
+    const inboxKind = inboxKindOf(decision.kind);
+    if (decision.status !== "eligible" || decision.projectId == null || !inboxKind) continue;
+    const storageKey = await uploadDocument(decision.projectId, fileName, buffer, "application/pdf");
 
     const doc: InsertEmailDocument = {
       emailMessageId: `${messageId}_${fileName}`,
@@ -723,15 +731,18 @@ export async function processMessage(
       emailLink,
       attachmentFileName: fileName,
       storageKey,
-      documentType: "unknown",
-      extractionStatus: captureStatus,
+      documentType: INBOX_KIND_DOCUMENT_TYPE[inboxKind],
+      projectId: decision.projectId,
+      extractionStatus: "completed",
       extractedData: { financialTriage },
-      notes: admissionRetry ? "Financial admission temporarily unavailable; automatic retry pending." : financialTriage.decision.reason,
+      notes: decision.reason,
       gmailLabelApplied: canModify,
     };
 
     try {
-      await storage.createEmailDocument({ ...doc, contentFingerprint: fingerprint });
+      const created = await storage.createEmailDocument({ ...doc, contentFingerprint: fingerprint });
+      // The inbox card: no AI, no automatic linking. The architect files it.
+      await createInboxItemFromEmailDocument(created, inboxKind, decision.reason);
     } catch (err) {
       // Task #531 — two concurrent pollers can both miss the pre-insert
       // fingerprint lookup; the unique index makes the second insert fail.

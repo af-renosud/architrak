@@ -4702,62 +4702,10 @@ export class DatabaseStorage implements IStorage {
       }
     }
     const [doc] = await db.update(emailDocuments).set({ ...data, updatedAt: new Date() }).where(eq(emailDocuments.id, id)).returning();
-    // Unified intake (Task #229): the moment an email attachment is matched to
-    // a project (and has a stored file), mirror it into the project-scoped
-    // intake list so the two doors — manual upload and email — feed one list.
-    // Idempotent via the partial unique index on source_email_document_id.
-    if (doc) await this.mirrorEmailDocumentToIntake(doc);
+    // Inbox v5: email documents no longer mirror into intake on update. The
+    // Gmail monitor creates the inbox card itself at admission time, and
+    // filing is always an explicit architect action.
     return doc;
-  }
-
-  /**
-   * Ensure a project-scoped intake row exists for an email document.
-   * No-op until the email doc has both a projectId and a stored file. The
-   * insert relies on the partial unique index `(source_email_document_id)`
-   * (ON CONFLICT DO NOTHING) so concurrent matches never create duplicates.
-   */
-  private async mirrorEmailDocumentToIntake(doc: EmailDocument): Promise<void> {
-    if (doc.projectId == null || !doc.storageKey) return;
-    // Assignment and triage evidence writes are not permission to start financial extraction.
-    if (!["completed", "needs_review"].includes(doc.extractionStatus)) return;
-    const financialEvidence = doc.extractedData as { manualFinancialRescue?: boolean; financialManualReview?: boolean; financialTriage?: { decision?: { status?: string } } } | null;
-    if (financialEvidence?.financialManualReview) return;
-    if (financialEvidence?.financialTriage && financialEvidence.financialTriage.decision?.status !== "eligible" && !financialEvidence.manualFinancialRescue) return;
-    // Task #322 — dumped backlog documents ('skipped') were written off in
-    // the beta reset; assigning them a project must not resurrect them into
-    // the intake pipeline.
-    if (doc.extractionStatus === "skipped") return;
-    // Tombstoned: an operator deliberately deleted the mirrored intake row —
-    // do not resurrect it on subsequent email-document updates.
-    if (doc.intakeDeletedAt) return;
-    // Task #310 — hand the email-side extraction down to the intake
-    // pipeline so Gemini is not called a second time for the same bytes.
-    // Marked explicitly so the pipeline only trusts payloads that came
-    // through this door.
-    const emailParsed = doc.extractedData as Record<string, unknown> | null;
-    const preParsed =
-      emailParsed && typeof emailParsed === "object" && typeof emailParsed.documentType === "string"
-        ? { ...emailParsed, preParsedFromEmail: true }
-        : undefined;
-    const [inserted] = await db.insert(projectIntakeDocuments).values({
-      projectId: doc.projectId,
-      fileName: doc.attachmentFileName ?? "document.pdf",
-      storageKey: doc.storageKey,
-      mimeType: "application/pdf",
-      source: "gmail",
-      analysisState: "pending",
-      routingState: "unrouted",
-      sourceEmailDocumentId: doc.id,
-      ...(preParsed ? { extractedData: preParsed } : {}),
-    }).onConflictDoNothing().returning();
-    // Task #230 — enqueue background dedup → classify → route for the
-    // newly-mirrored doc. Skip when ON CONFLICT swallowed the insert (the
-    // doc — and its queue row — already exist). Dynamic import breaks the
-    // storage ↔ ingest-queue module cycle.
-    if (inserted) {
-      const { enqueueIntakeJob } = await import("./services/intake/ingest-queue.service");
-      void enqueueIntakeJob(inserted.id);
-    }
   }
 
   async updateEmailDocumentLabelStatus(messageId: string): Promise<void> {

@@ -1,5 +1,14 @@
-/** Content-only email admission. Sender identity deliberately is not an input. */
-export const EMAIL_FINANCIAL_GATE_VERSION = 4;
+/**
+ * Content-only email admission for the document inbox (backstop).
+ *
+ * v5 — owner rules: only four kinds of document are relevant (Devis,
+ * Facture, Situation, Honoraires) and each must name exactly one live
+ * project's client or project name inside the PDF. Everything else is
+ * dropped silently. Type priority: Situation > Honoraires > Facture > Devis
+ * (an invoice quoting "Devis n°" is a Facture; a situation headed
+ * "Facture" is a Situation). Sender identity deliberately is not an input.
+ */
+export const EMAIL_FINANCIAL_GATE_VERSION = 5;
 export interface FinancialProject {
   id: number;
   name: string;
@@ -8,9 +17,22 @@ export interface FinancialProject {
   archivedAt?: Date | string | null;
   status?: string;
 }
-export type FinancialKind = "quotation" | "invoice" | "credit_note" | "avenant" | "situation" | "commande" | "final_account" | "payment_confirmation";
+/** The four inbox kinds admitted by the current gate. */
+export type InboxKind = "devis" | "facture" | "situation" | "honoraires";
+export const INBOX_KIND_LABELS: Record<InboxKind, string> = {
+  devis: "Devis",
+  facture: "Facture",
+  situation: "Situation",
+  honoraires: "Honoraires",
+};
+export function isInboxKind(value: unknown): value is InboxKind {
+  return value === "devis" || value === "facture" || value === "situation" || value === "honoraires";
+}
+/** Legacy kinds remain readable on historical rows written by gate v1–v4. */
+export type FinancialKind = InboxKind | "quotation" | "invoice" | "credit_note" | "avenant" | "commande" | "final_account" | "payment_confirmation";
 export interface FinancialDecision {
   version: number;
+  /** v5 only produces eligible / financial_excluded / archived_project_candidate / financial_unreadable. */
   status: "eligible" | "financial_excluded" | "financial_identity_review" | "archived_project_candidate" | "financial_unreadable";
   reason: string;
   projectId: number | null;
@@ -39,17 +61,23 @@ const hasClientName = (text: string, name: string) =>
   clientNameForms(name).some(form => hasPhrase(text, form));
 const sameClientName = (a: string, b: string) =>
   clientNameForms(a).includes(normalizeFinancialText(b));
-const headingRules: Array<[FinancialKind, RegExp]> = [
-  ["credit_note", /^(?:facture d avoir|facture avoir|avoir)(?: |$)/],
-  ["avenant", /^avenant(?: |$)/],
-  ["final_account", /^(?:decompte general definitif|dgd)(?: |$)/],
-  ["payment_confirmation", /^(?:avis de virement|confirmation de paiement|recu de paiement|releve de virement|accuse de reception de paiement)(?: |$)/],
-  ["situation", /^(?:situation de travaux|situation de paiement)(?: |$)/],
-  ["commande", /^bon de commande(?: |$)/],
-  ["quotation", /^devis(?: |$)/],
-  ["invoice", /^facture(?: |$)/],
-];
-const nonFinancialHeading = /^(?:plan(?:s)?(?: |$)|fiche technique|fiche produit|detail(?:s)? technique|catalogue|notice technique|certificat de paiement|payment certificate|certificate of payment|demande de signature|electronic signature request)/;
+
+// Heading tests run on one normalised layout segment (a line, or a column
+// of a layout-preserving line). They are anchored at the segment start so a
+// sentence that merely mentions a document ("suivant devis n° 12") is not a
+// heading — except for the whole-word Devis rule, which is deliberately loose.
+const SITUATION_HEADING = /^(?:situation(?: de travaux| de paiement| mensuelle| n| no| numero)?|etat de situation|facture de situation)(?: |$)/;
+const FEE_INVOICE_HEADING = /^(?:facture d honoraires|note d honoraires|honoraires de maitrise d (?:oeuvre|uvre)|honoraires d architecte)(?: |$)/;
+const PAYMENT_HEADING = /^(?:avis de virement|confirmation de paiement|confirmation de virement|recu de paiement|releve de virement|accuse de reception de paiement|ordre de virement|virement|paiement effectue|paiement recu|transfer confirmation|payment confirmation)(?: |$)/;
+const INVOICE_HEADING = /^(?:facture|invoice)(?: |$)/;
+const EXCLUDED_INVOICE_HEADING = /^(?:facture d avoir|facture avoir)(?: |$)/;
+// Our own outbound documents echoed back, signature requests and orders are
+// never inbox material, wherever they appear as a heading.
+const ALWAYS_EXCLUDED_HEADING = /^(?:certificat de paiement|certificat pour paiement|payment certificate|certificate of payment|demande de signature|electronic signature request|signature request)(?: |$)/;
+// Titles that disqualify the document only when they come before its first
+// admitted heading (a quotation may legitimately price a "Plan ..." line).
+const NONFINANCIAL_HEADING = /^(?:plans?|fiche technique|fiche produit|details? techniques?|catalogue|notice technique|notice de pose|documentation technique|bon de commande|commande|avenant|avoir|decompte general definitif|dgd|proces verbal|pv de reception)(?: |$)/;
+
 function identity(text: string, projects: FinancialProject[]) {
   const exactProjects = projects.filter(p => hasPhrase(text, p.name));
   const named = projects.filter(p => hasPhrase(text, p.name) || hasClientName(text, p.clientName));
@@ -76,6 +104,46 @@ function identity(text: string, projects: FinancialProject[]) {
   }
   return { matches: named, conflict: invalidLabel };
 }
+
+/** Classify the document into one of the four inbox kinds, or null. */
+export function classifyInboxKind(text: string): { kind: InboxKind | null; heading: string | null; reason: string } {
+  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  // Layout-preserving text often places the title to the right of company details.
+  const segments = lines.flatMap(line => line.split(/\t+| {3,}/).map(part => part.trim()).filter(Boolean))
+    .filter(segment => !/@|https?:\/\/|www\./i.test(segment));
+  const normalized = segments.map(segment => normalizeFinancialText(segment).replace(/^(?:document|objet) /, ""));
+  const find = (re: RegExp) => normalized.findIndex(s => re.test(s));
+
+  const always = find(ALWAYS_EXCLUDED_HEADING);
+  if (always >= 0) {
+    return { kind: null, heading: segments[always].slice(0, 240), reason: "Payment certificate or signature request (our own outbound document); ignored." };
+  }
+  const situation = find(SITUATION_HEADING);
+  const fee = find(FEE_INVOICE_HEADING);
+  const payment = find(PAYMENT_HEADING);
+  const invoice = normalized.findIndex(s => INVOICE_HEADING.test(s) && !EXCLUDED_INVOICE_HEADING.test(s) && !FEE_INVOICE_HEADING.test(s));
+  const devis = normalized.findIndex(s => /(?:^| )devis(?: |$)/.test(s));
+  const mentionsFees = hasPhrase(text, "honoraires");
+  const feePayment = payment >= 0 && mentionsFees ? payment : -1;
+  const feeInvoice = fee >= 0 ? fee : invoice >= 0 && mentionsFees && situation < 0 ? invoice : -1;
+
+  const admitted = [situation, feeInvoice, feePayment, invoice, devis].filter(i => i >= 0);
+  const firstAdmitted = admitted.length ? Math.min(...admitted) : -1;
+  const nonfinancial = find(NONFINANCIAL_HEADING);
+  // A generic payment notice (no fee wording) is itself a disqualifying title.
+  const firstDisqualifying = [nonfinancial, feePayment < 0 ? payment : -1].filter(i => i >= 0);
+  const disqualify = firstDisqualifying.length ? Math.min(...firstDisqualifying) : -1;
+  if (disqualify >= 0 && (firstAdmitted < 0 || disqualify < firstAdmitted)) {
+    return { kind: null, heading: segments[disqualify].slice(0, 240), reason: "Not a Devis, Facture, Situation or Honoraires document (order form, plan, product sheet, avenant, credit note or generic payment notice); ignored." };
+  }
+  if (situation >= 0) return { kind: "situation", heading: segments[situation].slice(0, 240), reason: "Situation" };
+  if (feeInvoice >= 0) return { kind: "honoraires", heading: segments[feeInvoice].slice(0, 240), reason: "Architect fee invoice" };
+  if (feePayment >= 0) return { kind: "honoraires", heading: segments[feePayment].slice(0, 240), reason: "Architect fee payment confirmation" };
+  if (invoice >= 0) return { kind: "facture", heading: segments[invoice].slice(0, 240), reason: "Facture" };
+  if (devis >= 0) return { kind: "devis", heading: segments[devis].slice(0, 240), reason: "Devis" };
+  return { kind: null, heading: null, reason: "No Devis, Facture, Situation or Honoraires heading in the PDF; ignored." };
+}
+
 export function evaluateFinancialPdf(text: string, _emailText: string, projects: FinancialProject[]): FinancialDecision {
   const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
   const markerPatterns: Array<[string, RegExp]> = [
@@ -91,52 +159,39 @@ export function evaluateFinancialPdf(text: string, _emailText: string, projects:
     projectId: null, kind: null, heading: null, identitySource: null,
     financialMarkers: markers, financialAmountLines: amountLines,
   };
-  if (text.replace(/\s/g, "").length < 15) return { ...result, status: "financial_unreadable", reason: "PDF text could not be read reliably; retry text recognition or inspect the original." };
-  // Layout-preserving text often places the title to the right of company details.
-  const header = lines.flatMap(line => line.split(/\t+| {3,}/).map(part => part.trim()).filter(Boolean));
-  // Devis may be prefixed ("Réf. Devis") or appear later in a multi-page PDF.
-  // Match a whole word, not "devise", while retaining explicit nonfinancial titles.
-  const quotationLine = header.findIndex(line => /(?:^| )devis(?: |$)/.test(normalizeFinancialText(line)));
-  const firstFinancialHeading = header.findIndex(line => headingRules.some(([, pattern]) =>
-    pattern.test(normalizeFinancialText(line).replace(/^document /, ""))));
-  const firstNonfinancialHeading = header.findIndex(l => !/@|https?:\/\/|www\./i.test(l) && nonFinancialHeading.test(normalizeFinancialText(l)));
-  // A quotation can legitimately contain a priced "Plan ..." line after its title.
-  const firstPurpose = firstFinancialHeading < 0 ? quotationLine
-    : quotationLine < 0 ? firstFinancialHeading : Math.min(firstFinancialHeading, quotationLine);
-  if (firstNonfinancialHeading >= 0 && (firstPurpose < 0 || firstNonfinancialHeading < firstPurpose)) {
-    return { ...result, reason: "Nonfinancial document or application certificate; incidental prices and financial references do not qualify." };
-  }
-  for (const [kind, pattern] of headingRules) {
-    const heading = header.find(l => pattern.test(normalizeFinancialText(l).replace(/^document /, "")));
-    if (heading) { result.kind = kind; result.heading = heading.slice(0, 240); break; }
-  }
-  if (!result.kind && quotationLine >= 0) {
-    result.kind = "quotation";
-    result.heading = header[quotationLine].slice(0, 240);
-  }
-  if (!result.kind) return { ...result, reason: "No financial document heading in the PDF. HT/TTC/TVA alone cannot admit plans or technical documents." };
+  if (text.replace(/\s/g, "").length < 15) return { ...result, status: "financial_unreadable", reason: "PDF text could not be read reliably." };
+  const classified = classifyInboxKind(text);
+  result.heading = classified.heading;
+  if (!classified.kind) return { ...result, reason: classified.reason };
+  result.kind = classified.kind;
   // Email context is retained for audit, never used to admit an attachment.
   const chosen = identity(text, projects);
   result.identitySource = chosen.matches.length || chosen.conflict ? "pdf" : null;
   if (chosen.matches.length === 0) {
-    return { ...result, status: "financial_excluded", reason: "No registered client/project name inside the PDF; irrelevant to active project intake." };
+    return { ...result, reason: "No live client or project name inside the PDF; ignored." };
   }
   if (chosen.conflict || chosen.matches.length !== 1) {
-    const reason = chosen.conflict
-      ? "Conflicting or unrecognised client/project identity inside the PDF. Resolve the identity before filing."
-      : chosen.matches.length > 1
-        ? "The name inside the PDF matches multiple projects. An explicit project identity is required."
-        : "No matching project name or complete client name found inside the PDF. Email, sender and filename cannot qualify it. Retained for deliberate manual recovery.";
-    return { ...result, status: "financial_identity_review", reason };
+    return { ...result, reason: "The PDF names several or conflicting clients/projects; ignored. Upload it inside the right devis instead." };
   }
   const project = chosen.matches[0];
-  if (project.archivedAt || (project.status != null && project.status !== "active")) return { ...result, status: "archived_project_candidate", reason: "Exact identity belongs to an inactive project; excluded from intake." };
+  if (project.archivedAt || (project.status != null && project.status !== "active")) {
+    return { ...result, status: "archived_project_candidate", reason: "The named project is no longer active; ignored." };
+  }
   return { ...result, status: "eligible", projectId: project.id,
-    reason: `PDF name match: "${hasPhrase(text, project.name) ? project.name : project.clientName}" → project "${project.name}"; ${result.heading}; financial evidence: ${markers.join(", ") || "document heading (no tax markers)"}.` };
+    reason: `${INBOX_KIND_LABELS[classified.kind]} naming "${hasPhrase(text, project.name) ? project.name : project.clientName}" → project "${project.name}".` };
+}
+
+/** Map a decision kind (current or legacy) onto the four inbox kinds. */
+export function inboxKindOf(kind: unknown): InboxKind | null {
+  if (isInboxKind(kind)) return kind;
+  if (kind === "quotation") return "devis";
+  if (kind === "invoice" || kind === "acompte") return "facture";
+  if (kind === "architect_fee_invoice") return "honoraires";
+  return null;
 }
 
 export function discardIrrelevantFinancialDecision(decision: FinancialDecision): boolean {
-  return decision.status === "financial_excluded" || decision.status === "archived_project_candidate";
+  return decision.status !== "eligible";
 }
 
 export const FINANCIAL_PARKED_STATUSES = new Set([

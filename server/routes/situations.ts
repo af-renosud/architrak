@@ -4,14 +4,13 @@ import { storage } from "../storage";
 import { insertSituationSchema } from "@shared/schema";
 import { validateRequest } from "../middleware/validate";
 import { evaluateAcompteGate, gateInputsFromDevis } from "../services/acompte.service";
-import { getDocumentStream, uploadDocument } from "../storage/object-storage";
+import { getDocumentStream } from "../storage/object-storage";
 import { upload, assertPdfMagic } from "../middleware/upload";
-import { PdfPasswordProtectedError } from "../gmail/document-parser";
+import { fileSituationPdf } from "../services/situation-pdf-filing.service";
 import { roundCurrency } from "@shared/financial-utils";
 import {
   SituationReviewError,
   confirmSituation,
-  createDraftSituationFromParsed,
   getBaseline,
   getSituationReview,
   recomputeDraftSituation,
@@ -314,77 +313,16 @@ router.post(
     }
     const devis = await storage.getDevis(Number(req.params.devisId));
     if (!devis) return res.status(404).json({ message: "Devis not found" });
-    if (devis.status === "void" || devis.signOffStage === "void") {
-      return res.status(409).json({ message: "This devis is void; situations cannot be added to it." });
-    }
-
-    const { parseDocument } = await import("../gmail/document-parser");
-    let parsed: Awaited<ReturnType<typeof parseDocument>>;
-    try {
-      parsed = await parseDocument(file.buffer, file.originalname);
-    } catch (err) {
-      if (err instanceof PdfPasswordProtectedError) return res.status(422).json({ message: err.message });
-      return res.status(502).json({ message: "The document could not be read. Try again in a moment." });
-    }
-
-    const hasPercentages = (parsed.lineItems ?? []).some((line) => line.percentComplete != null);
-    if (!hasPercentages) {
-      return res.status(422).json({
-        message: `This PDF was read as "${parsed.documentType ?? "unknown"}" with no per-line completion percentages, so it cannot be reviewed as a situation. Upload invoices under Invoices instead.`,
-      });
-    }
-
-    // Safety net only: the operator chose the devis, but an obviously
-    // different company (SIREN mismatch) is refused rather than recorded.
-    const contractor = await storage.getContractor(devis.contractorId);
-    const siren = (value: string | null | undefined) => (value ?? "").replace(/\D/g, "").slice(0, 9);
-    const docSiren = siren(parsed.siret);
-    const devisSiren = siren(contractor?.siret);
-    if (docSiren.length === 9 && devisSiren.length === 9 && docSiren !== devisSiren) {
-      return res.status(409).json({
-        message: `This situation is from ${parsed.contractorName ?? "another company"} (SIRET ${parsed.siret}), not ${contractor?.name ?? "this devis's contractor"}. Upload it on that contractor's devis.`,
-      });
-    }
-
-    const existing = await storage.getSituationsByDevis(devis.id);
-    const number = typeof parsed.situationNumber === "number" && Number.isInteger(parsed.situationNumber) && parsed.situationNumber > 0
-      ? parsed.situationNumber : null;
-    const sameNumber = number == null ? undefined : existing.find((s) => s.situationNumber === number);
-    if (sameNumber?.sourceStorageKey) {
-      return res.status(409).json({ message: `Situation n°${number} on this devis already has a PDF attached.` });
-    }
-    if (!sameNumber && devis.invoicingMode !== "mode_b") {
-      return res.status(422).json({ message: "This devis has no line items to review a situation against." });
-    }
-    if (!sameNumber && existing.some((s) => s.status === "draft")) {
-      return res.status(409).json({ message: "A draft situation already exists on this devis. Confirm or delete it before adding another." });
-    }
-
-    const storageKey = await uploadDocument(devis.projectId, file.originalname, file.buffer, file.mimetype);
-    try {
-      if (sameNumber) {
-        const attached = await storage.attachSituationSourcePdf(sameNumber.id, {
-          sourceStorageKey: storageKey,
-          sourceFileName: file.originalname,
-          sourceUploadedBy: "devis-upload",
-          sourceIntakeDocumentId: null,
-          confirmed: false,
-        });
-        if (!attached) return res.status(409).json({ message: `Situation n°${number} already has a PDF attached.` });
-        return res.json({ outcome: "attached", situationId: sameNumber.id, situationNumber: sameNumber.situationNumber });
-      }
-      const { situation } = await createDraftSituationFromParsed({
-        devis, parsed, fileName: file.originalname, storageKey, uploadedBy: "devis-upload",
-      });
-      return res.status(201).json({
-        outcome: "created",
-        situationId: situation.id,
-        situationNumber: situation.situationNumber,
-        extractedNumber: number,
-      });
-    } catch (err) {
-      return handleReviewError(err, res);
-    }
+    const result = await fileSituationPdf({
+      devis, buffer: file.buffer, fileName: file.originalname, mimeType: file.mimetype, uploadedBy: "devis-upload",
+    });
+    if (!result.ok) return res.status(result.status).json({ message: result.message });
+    return res.status(result.status).json({
+      outcome: result.outcome,
+      situationId: result.situationId,
+      situationNumber: result.situationNumber,
+      extractedNumber: result.extractedNumber,
+    });
   },
 );
 

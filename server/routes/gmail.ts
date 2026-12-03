@@ -1,12 +1,11 @@
 import { Router } from "express";
-import { emailNeedsAttention, emailHasFinancialAdmission } from "@shared/email-financial-gate";
+import { emailHasFinancialAdmission } from "@shared/email-financial-gate";
 import { triageFinancialPdf, type FinancialTriage } from "../gmail/financial-pdf-triage";
 import { getDocumentBuffer } from "../storage/object-storage";
 import { safeErrorDiagnostic } from "../safe-error";
 import { z } from "zod";
 import { storage } from "../storage";
 import { getGmailMonitorStatus, pollInbox } from "../gmail/monitor";
-import { processEmailDocument } from "../gmail/document-parser";
 import { insertEmailDocumentSchema, type InsertEmailDocument } from "@shared/schema";
 import { classifyGmailPollHealth, type GmailPollHealth } from "@shared/gmail-poll-health";
 import { validateRequest } from "../middleware/validate";
@@ -14,11 +13,7 @@ import { dismissEmailDocument, purgeSkippedEmailDocument, DismissRefusedError } 
 import { EMAIL_PURGE_DAYS_KEY, EMAIL_PURGE_DAYS_DEFAULT } from "../services/email-document-processor.service";
 import { requireAuth } from "../auth/middleware";
 import { enrichEmailDocumentsWithFiling } from "../services/email-document-filing.service";
-import {
-  ManualPromotionError,
-  prepareEmailManualPromotion,
-  promoteParkedFinancialDocument,
-} from "../services/intake/manual-promotion.service";
+import { countInboxItems } from "../services/intake/inbox.service";
 
 /** Task #506 — messages failing this many consecutive polls are surfaced in the dashboard. */
 export const PERSISTENT_FAILURE_THRESHOLD = 5;
@@ -36,14 +31,6 @@ const emailDocsQuerySchema = z.object({
   status: z.string().optional(),
   documentType: z.string().optional(),
 });
-const manualPromotionBodySchema = z.object({
-  confirmed: z.literal(true),
-  expectedFingerprint: z.string().trim().regex(/^[a-f0-9]{64}$/i).optional(),
-  kind: z.enum(["devis", "invoice"]),
-  contractorId: z.number().int().positive().optional(),
-  devisId: z.number().int().positive().optional(),
-  note: z.string().trim().min(10).max(2000),
-}).strict();
 
 router.get("/api/gmail/status", async (_req, res) => {
   // Poll-health is classified from the PERSISTED per-user poll columns
@@ -84,15 +71,13 @@ router.get("/api/gmail/status", async (_req, res) => {
   // Task #313: surface how many emailed documents finished extraction but
   // could not be matched to a project (needs_review + projectId null) so the
   // dashboard can flag them instead of leaving them buried in the queue page.
+  // Inbox v5: the action-needed figure is the number of open inbox cards.
   let needsProjectCount = 0;
   let needsAttentionCount = 0;
   try {
-    const allDocuments = await storage.getEmailDocuments({});
-    const needsReview = allDocuments.filter((d) => emailHasFinancialAdmission(d) && d.extractionStatus === "needs_review");
-    needsAttentionCount = allDocuments.filter(emailNeedsAttention).length;
-    needsProjectCount = needsReview.filter((d) => d.projectId == null).length;
+    needsAttentionCount = await countInboxItems();
   } catch (err) {
-    console.error("[Gmail] needs-project count failed:", safeErrorDiagnostic(err));
+    console.error("[Gmail] inbox count failed:", safeErrorDiagnostic(err));
   }
 
   // Task #506 — count messages that have failed >= PERSISTENT_FAILURE_THRESHOLD
@@ -227,40 +212,6 @@ router.get("/api/email-documents/:id", requireAuth, validateRequest({ params: id
   res.json(enriched);
 });
 
-router.post(
-  "/api/email-documents/:id/manual-promote",
-  requireAuth,
-  validateRequest({ params: idParams, body: manualPromotionBodySchema }),
-  async (req, res, next) => {
-    try {
-      const emailDocumentId = Number(req.params.id);
-      const emailDoc = await storage.getEmailDocument(emailDocumentId);
-      if (!emailDoc) return res.status(404).json({ message: "Document not found", code: "not_found" });
-      if (["credit_note", "avenant", "final_account"].includes(emailDoc.documentType)) {
-        return res.status(409).json({ message: "This financial document type cannot be converted to an ordinary invoice or quotation.", code: "unsupported_financial_type" });
-      }
-      const intakeDoc = await storage.getProjectIntakeDocumentByEmailDocumentId(emailDocumentId)
-        ?? await prepareEmailManualPromotion(emailDocumentId);
-      const body = req.body as z.infer<typeof manualPromotionBodySchema>;
-      const result = await promoteParkedFinancialDocument({
-        intakeDocumentId: intakeDoc.id,
-        expectedFingerprint: body.expectedFingerprint ?? emailDoc.contentFingerprint ?? undefined,
-        kind: body.kind,
-        contractorId: body.contractorId,
-        devisId: body.devisId,
-        note: body.note,
-        confirmedByUserId: Number(req.session.userId),
-      });
-      res.status(result.replayed ? 200 : 201).json(result);
-    } catch (error) {
-      if (error instanceof ManualPromotionError) {
-        return res.status(error.status).json({ message: error.message, code: error.code });
-      }
-      next(error);
-    }
-  },
-);
-
 // Task #550 — bulk "not relevant" dismissal in ONE call. Reuses the atomic
 // per-document dismissal (promoted docs refused, storage-key safety),
 // returning per-id results so the UI can report refusals.
@@ -330,27 +281,6 @@ router.delete(
       }
       const message = err instanceof Error ? err.message : String(err);
       res.status(500).json({ message: `Dismiss failed: ${message}` });
-    }
-  },
-);
-
-router.post(
-  "/api/email-documents/:id/process",
-  requireAuth,
-  validateRequest({ params: idParams, body: z.object({ force: z.boolean().optional() }).optional() }),
-  async (req, res) => {
-    try {
-      // Explicit retry still requires financial evidence and identity in the PDF.
-      await processEmailDocument(Number(req.params.id), {
-        bypassPrefilter: (req.body as { force?: boolean } | undefined)?.force === true,
-      });
-      const updated = await storage.getEmailDocument(Number(req.params.id));
-      res.json(updated);
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-
-    const stats = await storage.getEmailQueueStats();
-      res.status(500).json({ message: `Processing failed: ${message}` });
     }
   },
 );
