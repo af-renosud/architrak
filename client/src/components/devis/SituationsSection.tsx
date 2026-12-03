@@ -8,14 +8,14 @@
  * claimed % → approved % per line with advisory flags (regression, jump,
  * claim on a rejected devis line). Confirm requires every line resolved.
  */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Situation } from "@shared/schema";
-import { Check, ChevronDown, ChevronRight, FileText, Loader2, AlertTriangle } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, FileText, Loader2, AlertTriangle, Upload } from "lucide-react";
 import { Amount } from "@/components/ui/amount";
 
 interface SituationReviewLine {
@@ -306,17 +306,85 @@ function SituationReviewPanel({ situationId, devisId, isArchived }: { situationI
   );
 }
 
+/** Upload a situation PDF straight onto this devis: choosing the devis is the link. */
+function SituationUploadButton({ devisId, isArchived }: { devisId: number; isArchived: boolean }) {
+  const { toast } = useToast();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const uploadMutation = useMutation({
+    mutationFn: async (file: File) => {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch(`/api/devis/${devisId}/situations/upload`, { method: "POST", body: formData });
+      const body = await res.json().catch(() => ({ message: "Upload failed" }));
+      if (!res.ok) throw new Error(body.message || "Upload failed");
+      return body as { outcome: "created" | "attached"; situationNumber: number; extractedNumber?: number | null };
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/devis", devisId, "situations"] });
+      const numberNote = data.outcome === "created" && data.extractedNumber != null && data.extractedNumber !== data.situationNumber
+        ? ` The PDF says n°${data.extractedNumber}; check the numbering.`
+        : "";
+      toast({
+        title: data.outcome === "created" ? `Situation n°${data.situationNumber} created for review` : `PDF attached to Situation n°${data.situationNumber}`,
+        description: data.outcome === "created"
+          ? `Review each line's claimed percentage below, then confirm.${numberNote}`
+          : "The signed PDF is now attached to the existing situation record.",
+      });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Situation upload failed", description: error.message, variant: "destructive" });
+    },
+  });
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => fileRef.current?.click()}
+        disabled={isArchived || uploadMutation.isPending}
+        data-testid={`button-upload-situation-${devisId}`}
+      >
+        {uploadMutation.isPending ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
+        <span className="text-[8px] font-bold uppercase tracking-widest">{uploadMutation.isPending ? "Reading PDF…" : "Upload Situation"}</span>
+      </Button>
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".pdf"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) uploadMutation.mutate(file);
+          e.target.value = "";
+        }}
+        data-testid={`input-situation-file-${devisId}`}
+      />
+    </>
+  );
+}
+
 export function SituationsSection({ devisId, isArchived }: { devisId: number; isArchived: boolean }) {
   const { data: situations = [], isLoading } = useQuery<Situation[]>({
     queryKey: ["/api/devis", devisId, "situations"],
   });
   const [openId, setOpenId] = useState<number | null>(null);
 
+  const toolbar = (
+    <div className="flex justify-end mb-2">
+      <SituationUploadButton devisId={devisId} isArchived={isArchived} />
+    </div>
+  );
+
   if (isLoading) {
     return <div className="py-4 text-center"><Loader2 size={16} className="animate-spin inline-block text-muted-foreground" /></div>;
   }
   if (situations.length === 0) {
-    return <p className="text-[11px] text-muted-foreground text-center py-2" data-testid={`text-no-situations-${devisId}`}>No situations. A situation de travaux PDF routed from Intake will appear here for review.</p>;
+    return (
+      <div>
+        {toolbar}
+        <p className="text-[11px] text-muted-foreground text-center py-2" data-testid={`text-no-situations-${devisId}`}>No situations yet. Upload the contractor's situation PDF here; it is linked to this devis and opens for line-by-line review.</p>
+      </div>
+    );
   }
 
   // Auto-open the latest draft (the one awaiting review).
@@ -325,6 +393,7 @@ export function SituationsSection({ devisId, isArchived }: { devisId: number; is
 
   return (
     <div className="space-y-2">
+      {toolbar}
       {situations.map((s) => {
         const isOpen = effectiveOpenId === s.id;
         return (

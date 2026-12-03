@@ -545,7 +545,7 @@ function InvoiceUploadDialog({
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle className="text-[16px] font-black uppercase tracking-tight">Upload Invoice PDF</DialogTitle>
-          <DialogDescription className="text-[11px]">Upload the contractor's invoice document. The system will extract amounts and details automatically.</DialogDescription>
+          <DialogDescription className="text-[11px]">Upload the contractor's invoice for this devis. It is recorded against this devis; the system reads the amounts and details automatically.</DialogDescription>
         </DialogHeader>
         {uploadMutation.isPending ? (
           <div className="flex flex-col items-center justify-center py-8 gap-3">
@@ -1345,7 +1345,7 @@ function DevisRow({ d, projectId, contractors, lots, isArchived, expanded, openC
                             disabled={isArchived}
                             onClick={(e) => {
                               e.stopPropagation();
-                              onGoToIntake();
+                              setInvoiceOpen(true);
                             }}
                             data-testid={`button-quick-upload-invoice-${d.id}`}
                             aria-label="Téléverser une facture"
@@ -1434,7 +1434,7 @@ function DevisRow({ d, projectId, contractors, lots, isArchived, expanded, openC
           contractors={contractors}
           lots={lots}
           isArchived={isArchived}
-          onOpenInvoiceUpload={() => onGoToIntake()}
+          onOpenInvoiceUpload={() => setInvoiceOpen(true)}
           onOpenAvenantDialog={() => setAvenantOpen(true)}
           onOpenPdfPopout={() => {
             if (hasPdf) setPdfPopoutOpen(true);
