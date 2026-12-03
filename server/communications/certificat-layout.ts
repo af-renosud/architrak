@@ -83,7 +83,29 @@ export interface PaymentPageModel {
     cumulativeAcompteRecoupment: number;
     previousPaymentsHt: number;
   };
+  /** Progress certificats that recover an opening deposit; null otherwise. */
+  depositRecovery: DepositRecoveryView | null;
   retention: RetentionView;
+}
+
+/** Figures are null when they do not reconcile with the deposit paid. */
+export interface DepositRecoveryView {
+  figures: {
+    paidHt: number;
+    recoveredBeforeHt: number;
+    thisCertificatHt: number;
+    remainingHt: number;
+  } | null;
+}
+
+/** Client-facing explanation of progressive deposit (acompte) recovery. */
+export function renderDepositRecoveryNotice(d: DepositRecoveryView | null): string {
+  if (!d) return "";
+  const f = d.figures;
+  const figures = f
+    ? `<br/><strong>Your deposit to date (amounts HT):</strong> deposit paid ${money(f.paidHt)} \u00B7 recovered on earlier certificats ${money(f.recoveredBeforeHt)} \u00B7 recovered on this certificat ${money(f.thisCertificatHt)} \u00B7 still to be recovered ${money(f.remainingHt)}.`
+    : "";
+  return `<div class="deposit-notice" data-testid="notice-deposit-recovery"><p class="notice"><strong>About your opening deposit (Acompte).</strong> The deposit paid at the start of the works has not been lost or overlooked. Under standard French building practice, it is an advance on the contract price that is recovered progressively: each Certificat de Paiement deducts a share of the deposit from the value of the works completed in that period, until the deposit has been recovered in full. The \u201CRemboursement d'Acompte\u201D line therefore shows only the part recovered on this certificat, not the full amount paid. The whole deposit is accounted for across the certificats for this Devis, and the total cost of the project is unchanged.${figures}</p></div>`;
 }
 
 export interface ContractorRecordModel {
@@ -282,7 +304,7 @@ export function renderPaymentPage(m: PaymentPageModel): string {
   const contractorLines = [m.contractorAddress ? escapeHtml(m.contractorAddress) : null, m.contractorSiret ? `SIRET ${escapeHtml(m.contractorSiret)}` : null]
     .filter(Boolean).join("<br/>");
   const acompteNotice = m.isAcompte
-    ? `<p class="notice"><strong>About this Acompte.</strong> This is an opening deposit on the signed Devis, before works are invoiced. No Retenue de Garantie or Compte Prorata applies. The full deposit is deducted from the next Certificat de Paiement for ${escapeHtml(codes)}; the total project cost is unchanged.</p>`
+    ? `<p class="notice"><strong>About this Acompte.</strong> This is an opening deposit on the signed Devis, before works are invoiced. No Retenue de Garantie or Compte Prorata applies. The deposit is recovered progressively from the following Certificats de Paiement for ${escapeHtml(codes)} until fully repaid; the total project cost is unchanged.</p>`
     : `<p class="notice"><strong>Retenue de Garantie (retention).</strong> ${m.retention.explainText}</p>
        <p class="notice"><strong>Compte Prorata (shared site costs).</strong> Each contractor's contribution to the shared costs of the site (water, electricity, cleaning, common facilities), paid to the site's prorata account manager.</p>`;
 
@@ -324,6 +346,7 @@ export function renderPaymentPage(m: PaymentPageModel): string {
         ${acompteNotice}
       </div>
     </div>
+    ${m.isAcompte ? "" : renderDepositRecoveryNotice(m.depositRecovery)}
     <div class="doc-footer">
       ${m.architectsLogo ? `<img src="${m.architectsLogo}" alt="Order of Architects" />` : ""}
       <div><strong>Issued by SAS ARCHITECTS-FRANCE</strong> \u00B7 2 Route d'Aigues-Vives, 34480 Cabrerolles<br/>SIRET 953 443 918 00016 \u00B7 Order of Architects Occitanie S24348</div>
@@ -555,6 +578,8 @@ export function certificatCss(f: { projectLabel: string; certificateRef: string 
   .banking-key-missing { color: #617080; font-size: 7.4pt; font-style: italic; }
   .transfer-ref-box { background: #f2eee7; padding: 2mm 2.5mm; margin-top: 2.5mm; }
   .transfer-ref-value { font-size: 9.5pt; font-weight: 700; letter-spacing: 0.03em; color: #0b2545; margin-top: 0.5mm; }
+  .deposit-notice { page-break-inside: avoid; break-inside: avoid; margin-top: 3mm; }
+  .deposit-notice .notice { margin-top: 0; }
   .notice { border-left: 1.8pt solid #c1a27b; padding-left: 2.5mm; font-size: 7.3pt; margin-top: 2.2mm; }
   .notice strong { color: #0b2545; }
   .doc-footer { display: flex; align-items: center; margin-top: 3mm; font-size: 7pt; color: #617080; }

@@ -17,3 +17,8 @@ Page 1 shows only this certificat's scope; appendices carry context and are expl
 - Never claim retention as "agreed"; warnings stay: certificates = authorisations not payments, invoices ≠ certificates, pending Devis ≠ liabilities, historical works never change the amount payable.
 - Page 1 of a progress certificat is tight: many Devis in scope may spill onto a second page — check real multi-Devis renders after layout edits.
 - Shared helpers used by the project-overview PDF (excluded commitments / external works HTML) are left untouched; certificat renders its own.
+
+## Deposit (acompte) recovery note
+Progress certificats that recover an opening deposit carry a client note explaining progressive recovery, with figures: paid, recovered earlier, this certificat, and still to recover. The note sits after the payment section and must not split across pages. It is shown only when the figures reconcile with the deposit paid; otherwise the explanation appears without figures.
+**Why:** clients read the "Remboursement d'Acompte" line as the whole deposit and raise queries. The user approved the wording.
+**How to apply:** the payment page is already full, so new client notes must go after the payment section, never inside it. DocRaptor test-mode watermarks hide the top lines of each page, so check page text with pdftotext.

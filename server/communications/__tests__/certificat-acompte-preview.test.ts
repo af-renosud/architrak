@@ -57,7 +57,8 @@ describe("certificat preview — acompte (approved layout)", () => {
     expect(html).toContain("Payment instruction \u00B7 Opening deposit");
     expect(html).toContain("30&nbsp;% \u00D7 24\u202f500,00 \u20AC HT = 7\u202f350,00 \u20AC HT.");
     expect(html).toContain("Retenue de Garantie \u00B7 not withheld on an Acompte");
-    expect(html).toContain("deducted from the next Certificat de Paiement for DEV-2026-014");
+    expect(html).toContain("recovered progressively from the following Certificats de Paiement for DEV-2026-014 until fully repaid");
+    expect(html).not.toContain("deducted from the next Certificat de Paiement");
   });
 
   it("omits the progress-certificat retention and prorata notices", () => {

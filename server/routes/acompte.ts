@@ -279,7 +279,7 @@ router.post(
               netToPayHt: amounts.amountHt.toFixed(2),
               tvaAmount: amounts.tvaAmount.toFixed(2),
               netToPayTtc: amounts.amountTtc.toFixed(2),
-              notes: `Acompte (opening/deposit) on devis ${locked.devisCode} — no supplier invoice; recovered in full on the next certificat.`,
+              notes: `Acompte (opening/deposit) on devis ${locked.devisCode} — no supplier invoice; recovered progressively from the following progress certificats.`,
               acompteDevisId: devisId,
             })
             .returning();

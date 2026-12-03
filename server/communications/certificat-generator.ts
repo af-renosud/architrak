@@ -15,6 +15,7 @@ import {
   renderProjectSummary,
   type CommitmentState,
   type ContractorRecordModel,
+  type DepositRecoveryView,
   type PaymentPageModel,
   type ProjectSummarySection,
   type RetentionView,
@@ -177,8 +178,12 @@ interface CertificatPdfData {
   priorCumulativeRetenue: number | null;
   /** Task #491 — acompte (opening/deposit) certificat: no supplier invoice,
    * no waterfall deductions; labelled distinctly and explained as a deposit
-   * recovered in full on the next certificat. */
+   * recovered from the following progress certificats. */
   isAcompte: boolean;
+  /** Total opening deposit paid (HT) on this contractor's live Devis and
+   * still recovered through progress certificats — same basis as the
+   * deduction resolver. Drives the client deposit-recovery note. */
+  paidAcompteHt: number;
   /** Task #627 — bank-transfer reference rendered in the PDF banking block.
    * Derived from certified invoice numbers / devis codes. Null for the
    * static design preview (replaced with a sample string there). */
@@ -861,6 +866,7 @@ export async function generateCertificatPdf(
       hasBankGuarantee,
       isAcompte: certificat.acompteDevisId != null,
       transferRef,
+      paidAcompteHt: paidAcompteHtFor(allDevis),
     });
   }
 
@@ -1181,10 +1187,38 @@ function provenAcomptePercent(d: Devis, netHt: number): number | null {
   return Math.abs(roundCurrency((parseFloat(d.amountHt) * p) / 100) - netHt) <= 0.01 ? p : null;
 }
 
+/** Same basis as the deduction resolver: paid (not invoice-applied) deposits
+ * on this contractor's non-void Devis. */
+function paidAcompteHtFor(devisList: Devis[]): number {
+  return roundCurrency(devisList
+    .filter((d) => d.status !== "void" && d.signOffStage !== "void" && d.acompteState === "paid")
+    .reduce((sum, d) => sum + (parseFloat(d.acompteAmountHt ?? "0") || 0), 0));
+}
+
+/**
+ * Client explanation of progressive deposit recovery. Shown only when this
+ * certificat recovers (or has recovered) part of an opening deposit. The
+ * figures line appears only when the persisted recovery reconciles with the
+ * deposit paid, so the note can never contradict the payment table.
+ * Exported for unit tests.
+ */
+export function buildDepositRecoveryView(args: { paidHt: number; periodHt: number; cumulativeHt: number }): DepositRecoveryView | null {
+  const period = roundCurrency(Number.isFinite(args.periodHt) ? args.periodHt : 0);
+  const cumulative = roundCurrency(Number.isFinite(args.cumulativeHt) ? args.cumulativeHt : 0);
+  if (period <= 0 && cumulative <= 0) return null;
+  const paid = roundCurrency(args.paidHt);
+  const before = roundCurrency(cumulative - period);
+  const reconciles = paid > 0 && before >= -0.005 && cumulative <= paid + 0.005;
+  return reconciles
+    ? { figures: { paidHt: paid, recoveredBeforeHt: Math.max(before, 0), thisCertificatHt: period, remainingHt: Math.max(roundCurrency(paid - cumulative), 0) } }
+    : { figures: null };
+}
+
 function buildCertificatHtml(data: CertificatPdfData): string {
   const {
     certificat, project, contractor, devisDetails, companyLogoBase64, architectsLogoBase64,
     annexeData, retenuePercent, hasBankGuarantee, hasMarche, priorCumulativeRetenue, isAcompte, transferRef,
+    paidAcompteHt,
   } = data;
 
   const netTtc = roundCurrency(parseFloat(certificat.netToPayTtc));
@@ -1281,6 +1315,11 @@ function buildCertificatHtml(data: CertificatPdfData): string {
       cumulativeAcompteRecoupment: roundCurrency(parseFloat(certificat.cumulativeAcompteRecoupment ?? "0")),
       previousPaymentsHt: roundCurrency(parseFloat(certificat.previousPayments ?? "0")),
     },
+    depositRecovery: isAcompte ? null : buildDepositRecoveryView({
+      paidHt: paidAcompteHt,
+      periodHt: parseFloat(certificat.periodAcompteRecoupment ?? "0"),
+      cumulativeHt: parseFloat(certificat.cumulativeAcompteRecoupment ?? "0"),
+    }),
     retention,
   };
 
@@ -1689,6 +1728,7 @@ export async function buildCertificatPreviewHtml(opts?: { isAcompte?: boolean })
     transferRef: isAcompte
       ? "VEX-2026 CP-2026-007 / DEV-2026-014"
       : "VEX-2026 CP-2026-007 / F-2026-138",
+    paidAcompteHt: 0,
   });
 }
 
