@@ -13,10 +13,7 @@ const mocks = vi.hoisted(() => ({
     getProjectIntakeDocumentByEmailDocumentId: vi.fn(),
   },
   enrich: vi.fn(),
-  processEmailDocument: vi.fn(),
   pollInbox: vi.fn(),
-  prepare: vi.fn(),
-  promote: vi.fn(),
 }));
 
 vi.mock("../../storage", () => ({ storage: mocks.storage }));
@@ -24,7 +21,6 @@ vi.mock("../../gmail/monitor", () => ({
   getGmailMonitorStatus: vi.fn(),
   pollInbox: mocks.pollInbox,
 }));
-vi.mock("../../gmail/document-parser", () => ({ processEmailDocument: mocks.processEmailDocument }));
 vi.mock("../../services/email-document-filing.service", () => ({ enrichEmailDocumentsWithFiling: mocks.enrich }));
 vi.mock("../../services/email-document-dismiss.service", () => ({
   dismissEmailDocument: vi.fn(),
@@ -34,11 +30,6 @@ vi.mock("../../services/email-document-dismiss.service", () => ({
 vi.mock("../../services/email-document-processor.service", () => ({
   EMAIL_PURGE_DAYS_KEY: "email_purge_days",
   EMAIL_PURGE_DAYS_DEFAULT: 30,
-}));
-vi.mock("../../services/intake/manual-promotion.service", () => ({
-  ManualPromotionError: class ManualPromotionError extends Error {},
-  prepareEmailManualPromotion: mocks.prepare,
-  promoteParkedFinancialDocument: mocks.promote,
 }));
 
 import gmailRouter from "../gmail";
@@ -101,7 +92,6 @@ describe("read-only email document filing GET routes", () => {
     });
     expect(mocks.enrich).toHaveBeenCalledExactlyOnceWith([doc]);
     expect(mocks.storage.updateEmailDocument).not.toHaveBeenCalled();
-    expect(mocks.processEmailDocument).not.toHaveBeenCalled();
     expect(mocks.pollInbox).not.toHaveBeenCalled();
   });
 
@@ -114,7 +104,6 @@ describe("read-only email document filing GET routes", () => {
     expect(mocks.storage.getEmailDocument).toHaveBeenCalledWith(898);
     expect(mocks.enrich).toHaveBeenCalledExactlyOnceWith([doc]);
     expect(mocks.storage.updateEmailDocument).not.toHaveBeenCalled();
-    expect(mocks.processEmailDocument).not.toHaveBeenCalled();
   });
 
   it("keeps missing document detail as 404 without lookup enrichment", async () => {

@@ -13,7 +13,6 @@
 - [Email intake noise cuts](email-intake-noise-cuts.md) — firm-domain pass is guaranteed (only the self inbox address is evidence-gated); echoes park before identity signals; dedupe via partial-unique fingerprint + conflict append; auto-assign only on a unique combined candidate set.
 - [Email sender pre-filter](email-prefilter.md) — AI extraction of email docs is gated by a deterministic sender/subject filter; unmatched docs park as `unmatched_sender`; freemail domains never whitelist by domain.
 - [Email-doc pipeline](email-doc-pipeline.md) — projectId assignment mirrors into intake (side-effectful); processing goes through the atomic claim; intake watermark + terminal skipped state enforced at capture/sweep/process/mirror.
-- [Intake queue drift](intake-queue-drift.md) — a doc can wedge on "analyzing" if its job goes terminal but the doc-state write fails; in_flight reclaim can't fix it, the sweeper drift-repair pass must.
 - [SIRET extraction safeguard](siret-extraction-safeguard.md) — vision models hallucinate SIRET digits; cross-check vs PDF text layer + Luhn, override only invalid/missing AI reads, never valid ones.
 - [Extraction completeness](extraction-completeness.md) — render all pages; a strict whole-table text fallback is safe only when its row count matches independent evidence; option exclusions stay explicit and exact.
 - [Extraction provider boundaries](extraction-provider-boundaries.md) — correct header totals do not prove complete item extraction; malformed visual hints are not financial evidence.

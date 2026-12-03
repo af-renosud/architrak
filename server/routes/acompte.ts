@@ -113,12 +113,9 @@ router.post(
       });
       if (result.outcome === "not_found") return res.status(404).json({ message: "Devis not found" });
       if (result.outcome === "invalid") return res.status(409).json({ message: result.message, code: result.code });
-      const { requeueIntakeDocument } = await import("../services/intake/ingest-queue.service");
-      await requeueIntakeDocument(body.sourceIntakeDocumentId);
       return res.status(result.replayed ? 200 : 201).json({
         certificatId: result.certificatId,
         replayed: result.replayed,
-        routingRetryTriggered: true,
       });
     } catch (err) {
       if (err instanceof TvaEvidenceRequiredError) {

@@ -25,11 +25,6 @@ vi.mock("../auth/middleware", () => ({
   },
 }));
 
-vi.mock("../services/intake/ingest-queue.service", () => ({
-  enqueueIntakeJob: vi.fn(async () => undefined),
-  requeueIntakeDocument: vi.fn(async () => true),
-}));
-
 vi.mock("../storage/object-storage", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../storage/object-storage")>();
   return {

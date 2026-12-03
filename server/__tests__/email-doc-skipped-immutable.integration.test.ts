@@ -177,8 +177,5 @@ describe("skipped email documents are terminal (Task #322)", () => {
     expect(
       await db.select().from(projectIntakeDocuments).where(eq(projectIntakeDocuments.sourceEmailDocumentId, emailDoc.id)),
     ).toHaveLength(0);
-    await expect(
-      (await import("../gmail/document-parser")).processEmailDocument(emailDoc.id),
-    ).rejects.toThrow(/abandonné/);
   });
 });

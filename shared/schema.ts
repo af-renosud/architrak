@@ -2109,15 +2109,12 @@ export const invoiceAcompteApplications = pgTable("invoice_acompte_applications"
 ]);
 
 // ---------------------------------------------------------------------
-// Background ingest & auto-routing (Task #230)
+// Background ingest & auto-routing (Task #230) — RETIRED
 // ---------------------------------------------------------------------
-// One queue row per intake document. The sweeper claims `pending` rows
-// (lease → `in_flight`), retries with backoff, reclaims stale in-flight
-// rows after a crash, and dead-letters after MAX attempts — mirroring
-// the proven drive_uploads / pennylane_pushes machinery so we don't
-// invent a new pattern. The pipeline (dedup → Gemini classify/extract →
-// route into a typed draft) runs inside `attemptIntakeJob`; the intake
-// document row itself carries the user-facing analysis/routing state.
+// The automatic intake queue/router has been removed: the inbox no longer
+// analyses or routes documents on its own. The intake_jobs table and the
+// intake document analysis/routing columns are kept for historical rows
+// and the clean-up/dismiss paths only; nothing enqueues new jobs.
 
 // Lifecycle of the OWNING intake document (project_intake_documents):
 export const INTAKE_ANALYSIS_STATES = ["pending", "analyzing", "analyzed", "failed"] as const;

@@ -10,8 +10,8 @@ vi.mock("../services/architect-quotation-correction", async importOriginal => ({
 }));
 
 // Task #352 — Long-PDF regression coverage for the OTHER parseDocument
-// callers: the email intake queue, the invoice upload service, and the
-// standalone benchmark ingest. Task #350 made parseDocument chunk >5-page
+// callers: the invoice upload service, the standalone benchmark ingest
+// and the devis re-scrape. Task #350 made parseDocument chunk >5-page
 // documents and stamp `extractionCoverage`; these pipelines inherit that
 // behavior implicitly. Each test below drives the REAL pipeline with a
 // parse produced by the REAL parseDocument (real poppler render + chunk
@@ -80,11 +80,6 @@ const { storageSpy, uploadDocumentSpy, txSpies, dbSpy, poolQuery } = vi.hoisted(
     transaction: vi_.fn(async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx)),
   };
   const storageSpy = {
-    // --- intake queue plumbing ---
-    claimIntakeJobForAttempt: vi.fn(),
-    markIntakeJobSucceeded: vi.fn(async () => undefined),
-    markIntakeJobDeadLettered: vi.fn(async () => undefined),
-    markIntakeJobPendingRetry: vi.fn(async () => undefined),
     getProjectIntakeDocument: vi.fn(),
     updateProjectIntakeDocument: vi.fn(async () => undefined),
     findProcessedIntakeDuplicateByFingerprint: vi.fn(async () => null),
@@ -137,12 +132,6 @@ const { storageSpy, uploadDocumentSpy, txSpies, dbSpy, poolQuery } = vi.hoisted(
     uploadDocumentSpy: vi.fn(async (_p: number, name: string) => `mock-key/${name}`),
   };
 });
-// This suite isolates routing. Real session-lock ownership is exercised in
-// quotation-rescrape-jobs.integration.test.ts against PostgreSQL.
-vi.mock("../services/intake/worker-lock", () => ({
-  assertIntakeWorkerAlive: async () => {},
-  withIntakeWorkerLock: async (_id: number, work: () => Promise<unknown>) => work(),
-}));
 
 vi.mock("../storage", () => ({ storage: storageSpy }));
 vi.mock("../db", () => ({ db: dbSpy, pool: { query: poolQuery } }));
@@ -186,7 +175,6 @@ vi.mock("../gmail/document-parser", async (importOriginal) => {
   };
 });
 
-import { attemptIntakeJob } from "../services/intake/ingest-queue.service";
 import { processInvoiceUpload } from "../services/invoice-upload.service";
 import { processStandaloneBenchmarkUpload } from "../services/benchmark-ingest.service";
 import { rescrapeDevis } from "../services/devis-rescrape.service";
@@ -289,67 +277,6 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.clearAllMocks();
   recoverPlanningSummaryMock.mockResolvedValue({ lines: [], excludedGroups: [] });
-});
-
-describe("email intake queue — long-PDF parse flows coverage into the routed devis (Task #352)", () => {
-  it("parseDocument is called by the queue; coverage + advisories persist on intake doc and devis, routing succeeds", async () => {
-    const intakeDoc = {
-      id: 43,
-      projectId: 3,
-      fileName: "seven-page-devis.pdf",
-      storageKey: "intake/3/seven-page-devis.pdf",
-      mimeType: "application/pdf",
-      notes: null,
-      extractedData: null, // no email pre-parse → queue must call parseDocument
-      analysisState: "pending",
-      routingState: "pending",
-    };
-    storageSpy.claimIntakeJobForAttempt.mockResolvedValue({
-      id: 601,
-      intakeDocumentId: intakeDoc.id,
-      attempts: 0,
-    });
-    storageSpy.getProjectIntakeDocument.mockResolvedValue(intakeDoc);
-    parseDocumentMock.mockResolvedValue(realParsed);
-
-    await attemptIntakeJob(601);
-
-    // The queue itself invoked parseDocument (inheriting chunked extraction).
-    expect(parseDocumentMock).toHaveBeenCalledTimes(1);
-    expect(storageSpy.markIntakeJobSucceeded).toHaveBeenCalledTimes(1);
-    expect(storageSpy.markIntakeJobDeadLettered).not.toHaveBeenCalled();
-
-    // Coverage metadata persisted on the intake document's extractedData.
-    const provenance = storageSpy.updateProjectIntakeDocument.mock.calls
-      .map((c) => c[1] as { extractedData?: { extractionCoverage?: CoverageShape } })
-      .find((u) => u.extractedData?.extractionCoverage);
-    expect(provenance).toBeDefined();
-    expectFullCoverage(provenance!.extractedData!.extractionCoverage);
-
-    // Routed to a devis — NOT parked by the completeness advisory.
-    expect(storageSpy.createDevis).toHaveBeenCalledTimes(1);
-    const promotion = storageSpy.updateProjectIntakeDocument.mock.calls
-      .map((c) => c[1] as Record<string, unknown>)
-      .find((u) => u.routingState === "routed");
-    expect(promotion).toBeDefined();
-    expect(promotion!.promotedKind).toBe("devis");
-
-    const row = storageSpy.createDevis.mock.calls[0][0] as {
-      aiExtractedData: ParsedDocument;
-      validationWarnings: WarningShape[];
-      amountHt: string;
-    };
-    expectFullCoverage(row.aiExtractedData.extractionCoverage as CoverageShape);
-    expectAdvisoriesWithoutBlocking(row.validationWarnings);
-    expect(row.amountHt).toBe("7000");
-
-    // All 7 line items persisted with rebased page hints (page 6 covered).
-    expect(storageSpy.createDevisLineItem).toHaveBeenCalledTimes(7);
-    const hints = storageSpy.createDevisLineItem.mock.calls.map(
-      (c) => (c[0] as { pdfPageHint: number | null }).pdfPageHint,
-    );
-    expect(hints).toEqual([1, 2, 3, 4, 5, 6, 7]);
-  });
 });
 
 describe("invoice upload — long-PDF parse flows coverage into the persisted invoice (Task #352)", () => {

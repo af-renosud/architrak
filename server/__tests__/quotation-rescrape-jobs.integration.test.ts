@@ -5,7 +5,6 @@ import { contractors, devis, projects } from "@shared/schema";
 const mock = vi.hoisted(() => ({ run: vi.fn() }));
 vi.mock("../services/devis-rescrape.service", () => ({ rescrapeDevis: mock.run }));
 import { runQuotationRescrape, quotationRescrapeStatus, isQuotationRescrapeRunning } from "../services/quotation-rescrape-jobs";
-import { withIntakeWorkerLock } from "../services/intake/worker-lock";
 
 let projectId: number, contractorId: number, id: number;
 beforeAll(async () => {
@@ -114,16 +113,5 @@ describe("persistent extraction jobs", () => {
     });
     await runQuotationRescrape(id);
     expect((await quotationRescrapeStatus(id)).state).toBe("running");
-  });
-  it("does not admit two intake workers for the same job", async () => {
-    let release!: () => void, began!: () => void;
-    const gate = new Promise<void>(r=>{release=r;});
-    const started = new Promise<void>(r=>{began=r;});
-    const worker = withIntakeWorkerLock(id, async ()=>{began();await gate;});
-    await started;
-    const work = vi.fn();
-    await withIntakeWorkerLock(id,work);
-    expect(work).not.toHaveBeenCalled();
-    release(); await worker;
   });
 });

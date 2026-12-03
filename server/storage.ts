@@ -88,7 +88,6 @@ import {
   type EmailDocument, type InsertEmailDocument,
   type ProjectDocument, type InsertProjectDocument,
   type ProjectIntakeDocument, type InsertProjectIntakeDocument, type AcompteNoInvoicePayment, type InvoiceAcompteApplication,
-  intakeJobs, type IntakeJob, type InsertIntakeJob,
   documentEmbeddings, type DocumentEmbedding, type InsertDocumentEmbedding,
   overlapCases, type OverlapCase, type OverlapCaseStatus,
   reconciliationJobs, type ReconciliationJob,
@@ -1511,23 +1510,14 @@ export interface IStorage {
 
   findProcessedIntakeDuplicateByTextHash(projectId: number, textHash: string, excludeId: number): Promise<ProjectIntakeDocument | undefined>;
 
-  upsertIntakeJob(intakeDocumentId: number): Promise<IntakeJob>;
 
-  claimIntakeJobForAttempt(jobId: number): Promise<IntakeJob | null>;
 
-  markIntakeJobSucceeded(args: { jobId: number; attempts: number; claimedAt: Date }): Promise<void>;
 
-  markIntakeJobDeadLettered(args: { jobId: number; attempts: number; lastError: string; claimedAt: Date }): Promise<void>;
 
-  markIntakeJobPendingRetry(args: { jobId: number; attempts: number; lastError: string; nextAttemptAt: Date; claimedAt: Date }): Promise<void>;
 
-  reclaimStaleIntakeJobs(maxAgeMs: number): Promise<number>;
 
-  failOrphanedAnalyzingIntakeDocuments(): Promise<number>;
 
-  listDueIntakeJobs(limit: number): Promise<IntakeJob[]>;
 
-  listIntakeJobs(filter?: { state?: string; limit?: number; offset?: number }): Promise<Array<IntakeJob & { projectId: number; fileName: string; source: string; analysisState: string; routingState: string; promotedKind: string | null; promotedId: number | null }>>;
 
   // --- Overlap & supersession detection engine (Task #231) --------------
 
@@ -1583,11 +1573,8 @@ export interface IStorage {
 
   listDueReconciliationJobs(limit: number): Promise<ReconciliationJob[]>;
 
-  getIntakeJob(jobId: number): Promise<IntakeJob | undefined>;
 
-  getIntakeJobByDocumentId(intakeDocumentId: number): Promise<IntakeJob | undefined>;
 
-  resetIntakeJobForRetry(jobId: number): Promise<IntakeJob | undefined>;
 
   // --- Pennylane push queue (Task #214) ---------------------------------
 
@@ -8025,106 +8012,13 @@ export class DatabaseStorage implements IStorage {
     return doc;
   }
 
-  async upsertIntakeJob(intakeDocumentId: number): Promise<IntakeJob> {
-    const [inserted] = await db
-      .insert(intakeJobs)
-      .values({
-        intakeDocumentId,
-        state: "pending",
-        attempts: 0,
-        lastError: null,
-        lastAttemptAt: null,
-        nextAttemptAt: new Date(),
-      })
-      .onConflictDoNothing({ target: [intakeJobs.intakeDocumentId] })
-      .returning();
-    if (inserted) return inserted;
-    const [existing] = await db
-      .select()
-      .from(intakeJobs)
-      .where(eq(intakeJobs.intakeDocumentId, intakeDocumentId));
-    return existing;
-  }
 
-  async claimIntakeJobForAttempt(jobId: number): Promise<IntakeJob | null> {
-    const [row] = await db
-      .update(intakeJobs)
-      .set({ state: "in_flight", lastAttemptAt: new Date(), updatedAt: sql`CURRENT_TIMESTAMP` })
-      .where(and(eq(intakeJobs.id, jobId), eq(intakeJobs.state, "pending")))
-      .returning();
-    return row ?? null;
-  }
 
-  async markIntakeJobSucceeded(args: { jobId: number; attempts: number; claimedAt: Date }): Promise<void> {
-    await db
-      .update(intakeJobs)
-      .set({ state: "succeeded", attempts: args.attempts, lastError: null, updatedAt: sql`CURRENT_TIMESTAMP` })
-      .where(and(eq(intakeJobs.id, args.jobId), eq(intakeJobs.state, "in_flight"), eq(intakeJobs.lastAttemptAt, args.claimedAt)));
-  }
 
-  async markIntakeJobDeadLettered(args: { jobId: number; attempts: number; lastError: string; claimedAt: Date }): Promise<void> {
-    await db
-      .update(intakeJobs)
-      .set({ state: "dead_letter", attempts: args.attempts, lastError: args.lastError, updatedAt: sql`CURRENT_TIMESTAMP` })
-      .where(and(eq(intakeJobs.id, args.jobId), eq(intakeJobs.state, "in_flight"), eq(intakeJobs.lastAttemptAt, args.claimedAt)));
-  }
 
-  async markIntakeJobPendingRetry(args: { jobId: number; attempts: number; lastError: string; nextAttemptAt: Date; claimedAt: Date }): Promise<void> {
-    await db
-      .update(intakeJobs)
-      .set({ state: "pending", attempts: args.attempts, lastError: args.lastError, nextAttemptAt: args.nextAttemptAt, updatedAt: sql`CURRENT_TIMESTAMP` })
-      .where(and(eq(intakeJobs.id, args.jobId), eq(intakeJobs.state, "in_flight"), eq(intakeJobs.lastAttemptAt, args.claimedAt)));
-  }
 
-  async reclaimStaleIntakeJobs(maxAgeMs: number): Promise<number> {
-    const cutoff = new Date(Date.now() - maxAgeMs);
-    const reclaimed = await db
-      .update(intakeJobs)
-      .set({ state: "pending", nextAttemptAt: new Date(), updatedAt: sql`CURRENT_TIMESTAMP` })
-      .where(and(eq(intakeJobs.state, "in_flight"), lte(intakeJobs.lastAttemptAt, cutoff),
-        sql`NOT EXISTS (SELECT 1 FROM pg_locks WHERE locktype='advisory' AND classid=849 AND objid=${intakeJobs.id} AND granted)`))
-      .returning({ id: intakeJobs.id });
-    return reclaimed.length;
-  }
 
-  async failOrphanedAnalyzingIntakeDocuments(): Promise<number> {
-    // Self-heal drift between the queue row and the owning document. If a
-    // job reached a terminal error state (dead_letter / failed) but the
-    // paired "mark document failed" write did not land — e.g. a DB blip
-    // between the two writes in attemptIntakeJob's permanent-failure path
-    // — the document is wedged on `analyzing` forever: the in_flight
-    // reclaim never touches it because its job is already terminal. Force
-    // such orphans to a terminal state so the UI stops spinning.
-    const orphans = await db
-      .select({ id: projectIntakeDocuments.id, notes: projectIntakeDocuments.notes })
-      .from(projectIntakeDocuments)
-      .innerJoin(intakeJobs, eq(intakeJobs.intakeDocumentId, projectIntakeDocuments.id))
-      .where(
-        and(
-          eq(projectIntakeDocuments.analysisState, "analyzing"),
-          inArray(intakeJobs.state, ["dead_letter", "failed"]),
-        ),
-      );
-    for (const o of orphans) {
-      const note =
-        "Analysis marked failed by drift repair: the queue job was terminal but the document was left on \"analyzing\".";
-      await this.updateProjectIntakeDocument(o.id, {
-        analysisState: "failed",
-        routingState: "failed",
-        notes: o.notes ? `${o.notes}\n${note}` : note,
-      });
-    }
-    return orphans.length;
-  }
 
-  async listDueIntakeJobs(limit: number): Promise<IntakeJob[]> {
-    return db
-      .select()
-      .from(intakeJobs)
-      .where(and(eq(intakeJobs.state, "pending"), lte(intakeJobs.nextAttemptAt, new Date())))
-      .orderBy(asc(intakeJobs.nextAttemptAt))
-      .limit(limit);
-  }
 
   // --- Overlap & supersession detection engine (Task #231) --------------
 
@@ -8400,55 +8294,9 @@ export class DatabaseStorage implements IStorage {
       .limit(limit);
   }
 
-  async listIntakeJobs(filter?: { state?: string; limit?: number; offset?: number }): Promise<Array<IntakeJob & { projectId: number; fileName: string; source: string; analysisState: string; routingState: string; promotedKind: string | null; promotedId: number | null }>> {
-    const where = filter?.state ? eq(intakeJobs.state, filter.state) : undefined;
-    let q = db
-      .select({
-        id: intakeJobs.id,
-        intakeDocumentId: intakeJobs.intakeDocumentId,
-        state: intakeJobs.state,
-        attempts: intakeJobs.attempts,
-        lastError: intakeJobs.lastError,
-        lastAttemptAt: intakeJobs.lastAttemptAt,
-        nextAttemptAt: intakeJobs.nextAttemptAt,
-        createdAt: intakeJobs.createdAt,
-        updatedAt: intakeJobs.updatedAt,
-        projectId: projectIntakeDocuments.projectId,
-        fileName: projectIntakeDocuments.fileName,
-        source: projectIntakeDocuments.source,
-        analysisState: projectIntakeDocuments.analysisState,
-        routingState: projectIntakeDocuments.routingState,
-        promotedKind: projectIntakeDocuments.promotedKind,
-        promotedId: projectIntakeDocuments.promotedId,
-      })
-      .from(intakeJobs)
-      .innerJoin(projectIntakeDocuments, eq(intakeJobs.intakeDocumentId, projectIntakeDocuments.id))
-      .$dynamic();
-    if (where) q = q.where(where);
-    return q
-      .orderBy(desc(intakeJobs.updatedAt))
-      .limit(filter?.limit ?? 200)
-      .offset(filter?.offset ?? 0);
-  }
 
-  async getIntakeJob(jobId: number): Promise<IntakeJob | undefined> {
-    const [row] = await db.select().from(intakeJobs).where(eq(intakeJobs.id, jobId));
-    return row;
-  }
 
-  async getIntakeJobByDocumentId(intakeDocumentId: number): Promise<IntakeJob | undefined> {
-    const [row] = await db.select().from(intakeJobs).where(eq(intakeJobs.intakeDocumentId, intakeDocumentId));
-    return row;
-  }
 
-  async resetIntakeJobForRetry(jobId: number): Promise<IntakeJob | undefined> {
-    const [row] = await db
-      .update(intakeJobs)
-      .set({ state: "pending", attempts: 0, nextAttemptAt: new Date(), lastError: null, updatedAt: sql`CURRENT_TIMESTAMP` })
-      .where(eq(intakeJobs.id, jobId))
-      .returning();
-    return row;
-  }
 
   // ---------------------------------------------------------------------
   // Pennylane push queue (Task #214). Mirrors the drive_uploads shape

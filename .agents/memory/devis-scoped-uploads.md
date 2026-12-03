@@ -19,3 +19,5 @@ Invoices and situations can be uploaded directly inside the devis they belong to
 - Honoraires cards are handed to the existing detected-fee-invoice review queue (captured with the intake id); confirmation still happens there.
 - processInvoiceUpload reports a persisted invoice needing review as 409 with top-level `invoiceId` (durable, so file the card). A 503 means a retryable continuation, so the card stays open.
 - Admission is two writes (email row, then card). A retry must repair a missing card rather than skip it. Filing claims older than the lease are treated as free.
+
+**Automatic routing deleted (2026-12-03):** the old intake queue/router, manual promotion, relationship/duplicate recovery, the email-document auto-processor and the admin "Intake routing" page were removed from the code. Do not reintroduce background analysis or routing of inbox documents; the intake_jobs table remains only for historical rows.
