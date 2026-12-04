@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { ArrowDownRight, ArrowUpRight, ExternalLink, FileText, Plus, Upload } from "lucide-react";
@@ -10,6 +10,7 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { DocumentNotesButton, useDocumentNoteCounts } from "@/components/documents/DocumentNotes";
 import { projectScopedKey } from "@/lib/queryClient";
 import { SituationsSection } from "./SituationsSection";
+import { PdfPopoutViewer } from "./PdfPopoutViewer";
 
 const heading = "text-[11px] font-black uppercase tracking-widest text-foreground";
 const row = "flex flex-wrap items-center justify-between gap-2 p-2 rounded-xl border border-[rgba(0,0,0,0.06)] bg-white/30";
@@ -54,6 +55,7 @@ export function DevisMoneySection({ devis, projectId, invoices, avenants, isArch
     enabled: isModeB,
   });
   const { data: noteCounts } = useDocumentNoteCounts(projectId);
+  const [pdfInvoice, setPdfInvoice] = useState<Invoice | null>(null);
 
   const coverage = coverageQuery.data;
   const situationByInvoice = new Map(situations.filter(s => s.invoiceId != null).map(s => [s.invoiceId!, s]));
@@ -112,8 +114,9 @@ export function DevisMoneySection({ devis, projectId, invoices, avenants, isArch
             {deductions.map(link => <span key={`d-${link.certificatId}`} className="text-[10px] px-1.5 py-0.5 rounded bg-sky-50 text-sky-800" data-testid={`chip-invoice-deposit-deducted-${inv.id}`}>
               Deposit deducted <Amount value={parseFloat(link.appliedTtc)} denomination="TTC" /> in {link.certificateRef ?? `#${link.certificatId}`}
             </span>)}
-            {inv.pdfPath && <a href={`/api/invoices/${inv.id}/pdf`} target="_blank" rel="noreferrer"
-              className="text-[10px] font-bold uppercase tracking-wider text-primary hover:underline" data-testid={`link-invoice-pdf-${inv.id}`}>PDF</a>}
+            {inv.pdfPath && <button type="button" onClick={() => setPdfInvoice(inv)}
+              className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-primary hover:underline" data-testid={`button-view-invoice-pdf-${inv.id}`}>
+              <FileText size={10} /> View PDF</button>}
             <DocumentNotesButton kind="invoice" subjectId={inv.id} projectId={projectId} title={`Facture #${inv.invoiceNumber}`} count={noteCounts?.invoices[inv.id] ?? 0} />
             <Link href={invoicingHref(inv.id)} className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-primary hover:underline" data-testid={`link-invoice-invoicing-${inv.id}`}>
               Invoicing <ExternalLink size={10} />
@@ -152,5 +155,14 @@ export function DevisMoneySection({ devis, projectId, invoices, avenants, isArch
         </div>
       </div>) : <p className="text-[11px] text-muted-foreground text-center py-2">No avenants.</p>}
     </div>
+    {pdfInvoice && <PdfPopoutViewer
+      devisCode={`Facture ${pdfInvoice.invoiceNumber}`}
+      originalDocument
+      pdfUrl={`/api/invoices/${pdfInvoice.id}/pdf`}
+      downloadUrl={`/api/invoices/${pdfInvoice.id}/pdf`}
+      downloadName={`facture-${pdfInvoice.invoiceNumber}.pdf`}
+      viewerId={`invoice-${pdfInvoice.id}`}
+      onClose={() => setPdfInvoice(null)}
+    />}
   </section>;
 }

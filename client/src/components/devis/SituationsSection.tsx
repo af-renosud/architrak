@@ -17,6 +17,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Situation } from "@shared/schema";
 import { Check, ChevronDown, ChevronRight, FileText, Loader2, AlertTriangle, Upload } from "lucide-react";
 import { Amount } from "@/components/ui/amount";
+import { PdfPopoutViewer } from "./PdfPopoutViewer";
 
 interface SituationReviewLine {
   id: number;
@@ -379,6 +380,7 @@ export function SituationsSection({ devisId, isArchived }: { devisId: number; is
     queryKey: ["/api/devis", devisId, "situations"],
   });
   const [openId, setOpenId] = useState<number | null>(null);
+  const [pdfSituation, setPdfSituation] = useState<Situation | null>(null);
 
   const toolbar = (
     <div className="flex justify-end mb-2">
@@ -409,13 +411,14 @@ export function SituationsSection({ devisId, isArchived }: { devisId: number; is
         const isOpen = effectiveOpenId === s.id;
         return (
           <div key={s.id} className="rounded-xl border border-[rgba(0,0,0,0.06)] bg-white/30" data-testid={`row-situation-${s.id}`}>
+            <div className="flex items-center gap-2 pr-2">
             <button
               type="button"
-              className="w-full flex items-center justify-between p-2 text-left"
+              className="flex-1 min-w-0 flex items-center justify-between p-2 text-left"
               onClick={() => setOpenId(isOpen ? -1 : s.id)}
               data-testid={`button-toggle-situation-${s.id}`}
             >
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 min-w-0">
                 {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                 <span className="text-[11px] font-semibold">Situation nº{s.situationNumber}</span>
                 {s.sourceFileName && (
@@ -432,6 +435,19 @@ export function SituationsSection({ devisId, isArchived }: { devisId: number; is
                 </span>
               </div>
             </button>
+            {s.sourceStorageKey && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setPdfSituation(s)}
+                data-testid={`button-view-situation-pdf-${s.id}`}
+              >
+                <FileText size={12} />
+                <span className="text-[8px] font-bold uppercase tracking-widest">View PDF</span>
+              </Button>
+            )}
+            </div>
             {isOpen && (
               <div className="px-3 pb-3">
                 <SituationReviewPanel situationId={s.id} devisId={devisId} isArchived={isArchived} />
@@ -440,6 +456,17 @@ export function SituationsSection({ devisId, isArchived }: { devisId: number; is
           </div>
         );
       })}
+      {pdfSituation && (
+        <PdfPopoutViewer
+          devisCode={`Situation nº${pdfSituation.situationNumber}`}
+          originalDocument
+          pdfUrl={`/api/situations/${pdfSituation.id}/source`}
+          downloadUrl={`/api/situations/${pdfSituation.id}/source?download=1`}
+          downloadName={pdfSituation.sourceFileName ?? `situation-${pdfSituation.situationNumber}.pdf`}
+          viewerId={`situation-${pdfSituation.id}`}
+          onClose={() => setPdfSituation(null)}
+        />
+      )}
     </div>
   );
 }

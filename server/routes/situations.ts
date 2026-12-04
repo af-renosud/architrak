@@ -135,10 +135,10 @@ router.post(
   },
 );
 
-// Task #449 — download the retained signed source PDF.
+// Task #449 — view or download the retained signed source PDF.
 router.get(
   "/api/situations/:id/source",
-  validateRequest({ params: idParams }),
+  validateRequest({ params: idParams, query: z.object({ download: z.literal("1").optional() }) }),
   async (req, res) => {
     const situation = await storage.getSituation(Number(req.params.id));
     if (!situation) return res.status(404).json({ message: "Situation not found" });
@@ -147,8 +147,12 @@ router.get(
     }
     try {
       const { stream, contentType, size } = await getDocumentStream(situation.sourceStorageKey);
+      // Inline by default so the PDF viewer window can display it beside the
+      // line review; ?download=1 forces a file download.
+      const disposition = req.query.download === "1" ? "attachment" : "inline";
+      const fileName = (situation.sourceFileName ?? `situation-${situation.id}.pdf`).replace(/["\\\r\n]/g, "_");
       res.setHeader("Content-Type", contentType);
-      res.setHeader("Content-Disposition", `attachment; filename="${situation.sourceFileName ?? `situation-${situation.id}.pdf`}"`);
+      res.setHeader("Content-Disposition", `${disposition}; filename="${fileName}"`);
       if (size) res.setHeader("Content-Length", String(size));
       stream.pipe(res);
     } catch (err: unknown) {
