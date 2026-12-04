@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { inflateRawSync } from "node:zlib";
 
 /**
  * Task #451 — bulk export must honour the issuance seal.
@@ -53,6 +54,35 @@ const baseCert = {
   pdfStorageKey: "projects/1/CERT-C1.pdf" as string | null,
 };
 
+// Read the ZIP directory and inflate its entries independently of Archiver.
+function readZipEntries(zip: Buffer): Map<string, Buffer> {
+  const end = zip.length - 22; // These exports have no ZIP comment.
+  expect(zip.readUInt32LE(end)).toBe(0x06054b50);
+  const count = zip.readUInt16LE(end + 10);
+  let cursor = zip.readUInt32LE(end + 16);
+  const entries = new Map<string, Buffer>();
+  for (let i = 0; i < count; i++) {
+    expect(zip.readUInt32LE(cursor)).toBe(0x02014b50);
+    const method = zip.readUInt16LE(cursor + 10);
+    const compressedSize = zip.readUInt32LE(cursor + 20);
+    const size = zip.readUInt32LE(cursor + 24);
+    const nameLength = zip.readUInt16LE(cursor + 28);
+    const extraLength = zip.readUInt16LE(cursor + 30);
+    const commentLength = zip.readUInt16LE(cursor + 32);
+    const local = zip.readUInt32LE(cursor + 42);
+    const name = zip.toString("utf8", cursor + 46, cursor + 46 + nameLength);
+    expect(zip.readUInt32LE(local)).toBe(0x04034b50);
+    const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
+    expect([0, 8]).toContain(method);
+    const compressed = zip.subarray(start, start + compressedSize);
+    const bytes = method === 8 ? inflateRawSync(compressed) : compressed;
+    expect(bytes.length).toBe(size);
+    entries.set(name, bytes);
+    cursor += 46 + nameLength + extraLength + commentLength;
+  }
+  return entries;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   getProject.mockResolvedValue({ id: 1, code: "P1", name: "Proj" });
@@ -68,7 +98,9 @@ describe("generateProjectFolder — certificat seal", () => {
   it("exports a sealed certificat from its pinned bytes without re-rendering", async () => {
     getCertificatsByProject.mockResolvedValue([baseCert]);
     const zip = await generateProjectFolder(1);
-    expect(zip.length).toBeGreaterThan(0);
+    expect(readZipEntries(zip)).toEqual(new Map([
+      ["P1_Proj/03_Certificats/C1_Contractor_20260801.pdf", Buffer.from("%PDF-pinned")],
+    ]));
     expect(getBuffer).toHaveBeenCalledWith("projects/1/CERT-C1.pdf");
     expect(generate).not.toHaveBeenCalled();
   });
@@ -101,10 +133,31 @@ describe("generateProjectFolder — certificat seal", () => {
       { ...baseCert, id: 7, certificateRef: "C7", status: "paid", pdfStorageKey: null },
     ]);
     const zip = await generateProjectFolder(1);
-    expect(zip.length).toBeGreaterThan(0);
+    expect(readZipEntries(zip).size).toBe(0);
     // Re-rendering an issued-but-unpinned certificat from current data would
     // recreate exactly the audit drift the seal exists to prevent.
     expect(generate).not.toHaveBeenCalled();
     expect(getBuffer).not.toHaveBeenCalled();
+  });
+
+  it("preserves document paths and bytes in a mixed project export", async () => {
+    getDevisByProject.mockResolvedValue([
+      { id: 10, status: "signed", lotId: 3, devisCode: "D/10", pdfStorageKey: "devis.pdf" },
+      { id: 11, status: "draft", pdfStorageKey: "draft.pdf" },
+    ]);
+    getInvoicesByProject.mockResolvedValue([
+      { status: "approved", devisId: 10, contractorId: 2, invoiceNumber: "F10", pdfPath: "invoice.pdf" },
+    ]);
+    getLotsByProject.mockResolvedValue([{ id: 3, lotNumber: "2" }]);
+    getCertificatsByProject.mockResolvedValue([baseCert]);
+    getBuffer.mockImplementation(async (key: string) => Buffer.from(`%PDF-${key}`));
+
+    const entries = readZipEntries(await generateProjectFolder(1));
+    expect(entries).toEqual(new Map([
+      ["P1_Proj/01_Devis/LOT_02_D_10.pdf", Buffer.from("%PDF-devis.pdf")],
+      ["P1_Proj/02_Factures/LOT_02_F10_Contractor.pdf", Buffer.from("%PDF-invoice.pdf")],
+      ["P1_Proj/03_Certificats/C1_Contractor_20260801.pdf", Buffer.from("%PDF-projects/1/CERT-C1.pdf")],
+    ]));
+    expect(getBuffer).not.toHaveBeenCalledWith("draft.pdf");
   });
 });

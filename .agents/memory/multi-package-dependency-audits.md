@@ -20,3 +20,9 @@ The package installation callback rejects an empty package list and directory-se
 **Why:** These inputs are validated as package names, so they cannot reinstall a separately installed artifact.
 
 **How to apply:** Use the package-management skill for supported root installations; when directory selection is required and unsupported by the callback, use a scoped package-manager command without bypassing the package firewall.
+
+Scope compatibility overrides to the dependency majors that need them; do not force an old module API across newer consumers.
+
+**Why:** A global legacy brace-expansion override broke a newer minimatch at import time because the newer consumer requires named exports absent from the old CommonJS API. An audit or production build alone did not catch the runtime import failure.
+
+**How to apply:** When upgrading dependency chains, inspect inherited overrides, narrow them by consumer version, and exercise real imports and affected exports in addition to auditing the resolved tree.

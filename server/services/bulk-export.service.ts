@@ -1,4 +1,4 @@
-import archiver from "archiver";
+import { ZipArchive } from "archiver";
 import { storage } from "../storage";
 import { getDocumentBuffer } from "../storage/object-storage";
 import { generateCertificatPdf } from "../communications/certificat-generator";
@@ -52,7 +52,7 @@ export async function generateProjectFolder(projectId: number): Promise<Buffer> 
   const contractorsMap = new Map(contractors.map((c) => [c.id, c]));
 
   return new Promise<Buffer>((resolve, reject) => {
-    const archive = archiver("zip", { zlib: { level: 6 } });
+    const archive = new ZipArchive({ zlib: { level: 6 } });
     const chunks: Buffer[] = [];
 
     archive.on("data", (chunk: Buffer) => chunks.push(chunk));
