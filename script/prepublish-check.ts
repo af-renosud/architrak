@@ -4,8 +4,8 @@
  * Runs the known publish blockers locally in one command so failures are
  * caught in ~a minute instead of after a failed deployment build:
  *
- *   1. Dependency audit — critical/high findings block unless covered by an
- *      explicit, unexpired advisory-specific exception. See audit-policy.ts.
+ *   1. Dependency audit — any critical/high finding blocks (root and
+ *      artifacts/mockup-sandbox). See audit-policy.ts.
  *      Platform publishing security policy is separate.
  *   2. Type check        — `tsc`.
  *   3. Unit / convention tests — `npx vitest run --no-file-parallelism`.
@@ -29,7 +29,7 @@
  */
 import { spawn, spawnSync } from "child_process";
 import http from "http";
-import { assessAudit, PICOMATCH_EXCEPTION } from "./audit-policy";
+import { assessAudit } from "./audit-policy";
 
 // Smoke-boot bounds. Side-effect safety comes from SMOKE_BOOT mode in the
 // server (all background workers skipped), NOT from timing; these bounds
@@ -74,7 +74,6 @@ function runStreaming(name: string, cmd: string, args: string[]): boolean {
 }
 
 function checkAudit(): boolean {
-  let accepted = 0;
   for (const directory of [".", "artifacts/mockup-sandbox"]) {
     const res = spawnSync("npm", ["audit", "--json"], {
       cwd: directory, encoding: "utf-8", env: process.env, maxBuffer: 64 * 1024 * 1024,
@@ -85,16 +84,12 @@ function checkAudit(): boolean {
       const assessment = assessAudit(report);
       console.log(`${directory}: ${JSON.stringify(report.metadata.vulnerabilities)}`);
       if (assessment.blocking.length) throw new Error(`Blocking findings: ${assessment.blocking.join(", ")}`);
-      if (assessment.accepted.length) {
-        accepted += assessment.accepted.length;
-        console.warn(`TEMPORARY RISK ACCEPTANCE: ${PICOMATCH_EXCEPTION.url}; expires ${PICOMATCH_EXCEPTION.expiresAt}; packages: ${assessment.accepted.join(", ")}. Vulnerability is NOT fixed.`);
-      }
     } catch (error) {
       results.push({ name: "Dependency audit", ok: false, detail: `${directory}: ${String(error)}` });
       return false;
     }
   }
-  results.push({ name: "Dependency audit", ok: true, detail: accepted ? `WITH EXCEPTION: ${accepted} package findings; expires ${PICOMATCH_EXCEPTION.expiresAt}` : undefined });
+  results.push({ name: "Dependency audit", ok: true });
   return true;
 }
 

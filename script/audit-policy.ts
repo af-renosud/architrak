@@ -1,37 +1,23 @@
-/** User-approved, temporary risk acceptance; not a vulnerability fix. */
-export const PICOMATCH_EXCEPTION = {
-  url: "https://github.com/advisories/GHSA-fc5q-39xc-vjpf",
-  expiresAt: "2026-12-02T00:00:00Z",
+/**
+ * Dependency-audit policy for the pre-publish check: any high or critical
+ * finding blocks. No risk-acceptance exceptions are currently in force; if
+ * one is ever needed, make it advisory-specific and time-boxed.
+ */
+type Finding = { severity: string };
+type AuditReport = {
+  error?: unknown;
+  metadata?: { vulnerabilities?: { high?: number; critical?: number } };
+  vulnerabilities?: Record<string, Finding>;
 };
 
-type Finding = {
-  severity: string;
-  via: Array<string | { name: string; url: string; severity: string }>;
-};
-
-export function assessAudit(report: any, now = new Date()) {
+export function assessAudit(report: AuditReport): { blocking: string[] } {
   if (report.error || !report.metadata?.vulnerabilities || !report.vulnerabilities) {
     throw new Error("Missing or invalid npm audit report");
   }
-  const findings = report.vulnerabilities as Record<string, Finding>;
-  const permitted = new Set(["picomatch", "fdir", "tinyglobby", "vite", "vitest"]);
-  function excepted(name: string, seen = new Set<string>()): boolean {
-    const finding = findings[name];
-    if (now >= new Date(PICOMATCH_EXCEPTION.expiresAt) || !permitted.has(name)
-      || seen.has(name) || !finding || finding.severity !== "high"
-      || !Array.isArray(finding.via) || !finding.via.length) return false;
-    const visited = new Set(seen).add(name);
-    return finding.via.every(v => typeof v === "string"
-      ? excepted(v, visited)
-      : v.name === "picomatch" && v.url === PICOMATCH_EXCEPTION.url && v.severity === "high");
-  }
-  const blocking: string[] = [];
-  const accepted: string[] = [];
-  for (const [name, finding] of Object.entries(findings)) {
-    if (!["high", "critical"].includes(finding.severity)) continue;
-    (excepted(name) ? accepted : blocking).push(name);
-  }
+  const blocking = Object.entries(report.vulnerabilities)
+    .filter(([, finding]) => ["high", "critical"].includes(finding.severity))
+    .map(([name]) => name);
   const count = (report.metadata.vulnerabilities.high ?? 0) + (report.metadata.vulnerabilities.critical ?? 0);
-  if (count !== blocking.length + accepted.length) throw new Error("Audit finding counts disagree");
-  return { blocking, accepted };
+  if (count !== blocking.length) throw new Error("Audit finding counts disagree");
+  return { blocking };
 }
