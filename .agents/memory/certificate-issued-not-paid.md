@@ -14,3 +14,5 @@ Use contractor-level totals for the certificate authorisation summary when quota
 **Why:** Historical manual and multi-quotation certificates do not always carry a complete per-quotation allocation. Tax evidence alone cannot establish one. Summing issued period authorisations once per contractor is defensible; adding invoice totals again or summing cumulative works would double-count.
 
 **How to apply:** Keep invoice-based dashboard measures distinct from the issued-authorisation PDF summary. Preserve sealed PDFs and use controlled reissue for document corrections.
+
+**Deposits too (owner, 2026-12-04):** the owner rejected any hard rule that makes the architect confirm a deposit (acompte) was paid before later invoices or situations can be filed. The practice chases payment only by exception, when a contractor reports non-payment. The current acompte gate (blocks while state is pending/invoiced; "Payé" demands a recorded supplier-invoice payment date) contradicts this and is under review. Don't extend it.
