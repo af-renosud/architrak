@@ -1,6 +1,6 @@
 import "./_group.css";
 import { useState } from "react";
-import { ArrowDownToLine, ArrowUpRight, BadgeCheck, Check, ChevronDown, ChevronUp, FileCheck2, FilePlus2, FileText, Layers3, MessageSquare, Plus, Upload, X } from "lucide-react";
+import { AlertTriangle, ArrowDownToLine, ArrowUpRight, BadgeCheck, Check, ChevronDown, ChevronUp, FileCheck2, FilePlus2, FileText, Layers3, MessageSquare, Plus, Upload, X } from "lucide-react";
 import { AVENANTS, INVOICES, QUOTATION, SITUATIONS, SITUATION_LINES } from "./_data";
 
 const secondary = "inline-flex items-center justify-center gap-2 rounded-lg border border-[#d6dce1] bg-white px-3 py-2 text-[12px] font-medium text-[#0B2545] transition-colors hover:bg-[#eef2f5]";
@@ -84,18 +84,27 @@ export function DocumentCards() {
             <button className={secondary} onClick={() => setPanel("Upload situation")}><Upload size={14} />Upload situation</button>
           </div>
           {SITUATIONS.map(situation => (
-            <article key={situation.id} className="overflow-hidden rounded-xl border border-[#d7dde2] border-l-[4px] border-l-[#b78a42] bg-white shadow-[0_2px_4px_#0b254506]">
-              <div className="flex cursor-pointer flex-wrap items-center gap-4 px-5 py-4 hover:bg-[#fdfcf9]" onClick={() => setExpanded(!expanded)}>
+            <article key={situation.id} className={`overflow-hidden rounded-xl border-2 bg-white shadow-[0_3px_12px_#b78a4218] ${confirmed ? "border-[#d7dde2]" : "border-[#d5aa60]"}`}>
+              {!confirmed && (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ead7b4] bg-[#fbf3e4] px-5 py-2.5">
+                  <span className="flex items-center gap-2 text-[11px] font-semibold tracking-[0.02em] text-[#77541e]">
+                    <AlertTriangle size={14} />
+                    NEEDS YOUR REVIEW
+                  </span>
+                  <span className="text-[11px] text-[#866a3d]">{situation.linesToReview} lines · {situation.flagged} flagged for checking</span>
+                </div>
+              )}
+              <div className={`flex cursor-pointer flex-wrap items-center gap-4 px-5 py-4 ${confirmed ? "hover:bg-[#fdfcf9]" : "bg-[#fffdf8] hover:bg-[#fcf5e9]"}`} onClick={() => setExpanded(!expanded)}>
                 <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#faf0df] text-[#a37a38]"><Layers3 size={22} strokeWidth={1.6} /></div>
                 <div className="min-w-[180px] flex-1">
-                  <p className="mb-1 text-[11px] font-medium text-[#987744]">Monthly progress claim</p>
+                  <p className="mb-1 text-[11px] font-medium text-[#987744]">Monthly progress claim · {situation.file}</p>
                   <h4 className="text-[17px] font-semibold tracking-[-0.4px]">Situation n°{situation.number}</h4>
-                  <button className="mt-1 flex items-center gap-1.5 text-[11px] text-[#85909a] hover:text-[#0B2545]" onClick={event => { event.stopPropagation(); setPdf(situation.file); }}><FileText size={11} />{situation.file}<ArrowUpRight size={11} /></button>
+                  <p className="mt-1 text-[11px] text-[#85909a]">{confirmed ? "Review complete" : "Open the line-by-line comparison below"}</p>
                 </div>
                 <div className="mr-2 text-right"><p className="text-[20px] font-semibold tracking-[-0.5px] tabular-nums">{situation.netHt} <span className="text-[10px] font-medium tracking-normal text-[#818b94]">HT</span></p><p className="mt-1 text-[11px] text-[#89939d]">Net this period</p></div>
                 <div className="flex w-[155px] flex-col items-stretch gap-2">
-                  <span className={`self-center rounded-full px-2.5 py-1 text-[10px] font-medium ${confirmed ? "bg-[#edf4ef] text-[#47715c]" : "bg-[#fcf0d6] text-[#956b20]"}`}>{confirmed ? "Confirmed" : "Draft · needs review"}</span>
-                  <button className={primary} onClick={event => { event.stopPropagation(); setExpanded(!expanded); }}>{expanded ? "Review open" : "Review situation"}{expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</button>
+                  {confirmed && <span className="self-center rounded-full bg-[#edf4ef] px-2.5 py-1 text-[10px] font-medium text-[#47715c]">Confirmed</span>}
+                  <button className={`${primary} ${confirmed ? "" : "bg-[#8b5e1b] hover:bg-[#704813]"}`} onClick={event => { event.stopPropagation(); setExpanded(!expanded); }}>{expanded ? "Close review" : confirmed ? "View review" : "Review situation"}{expanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</button>
                 </div>
               </div>
               {expanded && (

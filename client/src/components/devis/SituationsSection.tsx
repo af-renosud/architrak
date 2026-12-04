@@ -15,9 +15,13 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Situation } from "@shared/schema";
-import { Check, ChevronDown, ChevronRight, FileText, Loader2, AlertTriangle, Upload } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, FileText, Layers3, Loader2, AlertTriangle, Upload } from "lucide-react";
 import { Amount } from "@/components/ui/amount";
 import { PdfPopoutViewer } from "./PdfPopoutViewer";
+import {
+  MONEY_KIND_COLORS, moneyCard, moneyCardBody, moneyCardFooter, moneyCardTitle, moneyEmptyState,
+  moneyFooterLink, moneyGroupCount, moneyGroupTitle, moneyIconTile, moneyPrimaryButton, moneySecondaryButton,
+} from "./money-card-styles";
 
 interface SituationReviewLine {
   id: number;
@@ -360,18 +364,121 @@ function SituationUploadButton({ devisId, isArchived }: { devisId: number; isArc
   const upload = useSituationUpload(devisId);
   return (
     <>
-      <Button
-        variant="outline"
-        size="sm"
+      <button
+        type="button"
+        className={moneySecondaryButton}
         onClick={upload.choose}
         disabled={isArchived || upload.isPending}
         data-testid={`button-upload-situation-${devisId}`}
       >
-        {upload.isPending ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
-        <span className="text-[8px] font-bold uppercase tracking-widest">{upload.isPending ? "Reading PDF…" : "Upload Situation"}</span>
-      </Button>
+        {upload.isPending ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+        {upload.isPending ? "Reading PDF…" : "Upload situation"}
+      </button>
       {upload.input}
     </>
+  );
+}
+
+function SituationCard({ situation: s, devisId, isArchived, isOpen, onToggle, onViewPdf }: {
+  situation: Situation;
+  devisId: number;
+  isArchived: boolean;
+  isOpen: boolean;
+  onToggle: () => void;
+  onViewPdf: () => void;
+}) {
+  const isDraft = s.status === "draft";
+  // Same cache entry as the review panel, so the open draft costs no extra request.
+  const { data: review } = useQuery<SituationReview>({
+    queryKey: ["/api/situations", s.id, "review"],
+    enabled: isDraft,
+  });
+  const lineCount = review?.lines.length ?? 0;
+  const flagged = review?.lines.filter((l) => l.flags.length > 0).length ?? 0;
+  const unresolved = review?.lines.filter((l) => (l.checkStatus || "unchecked") === "unchecked").length ?? 0;
+  const colors = MONEY_KIND_COLORS.situation;
+  return (
+    <article
+      className={isDraft
+        ? "overflow-hidden rounded-xl border-2 border-[#d5aa60] bg-white shadow-[0_3px_12px_#b78a4218]"
+        : moneyCard}
+      style={isDraft ? undefined : { borderLeftColor: colors.edge }}
+      data-testid={`row-situation-${s.id}`}
+    >
+      {isDraft && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#ead7b4] bg-[#fbf3e4] px-5 py-2.5" data-testid={`banner-situation-review-${s.id}`}>
+          <span className="flex items-center gap-2 text-[11px] font-semibold tracking-[0.02em] text-[#77541e]">
+            <AlertTriangle size={14} />
+            NEEDS YOUR REVIEW
+          </span>
+          {review && (
+            <span className="text-[11px] text-[#866a3d]">
+              {lineCount} line{lineCount === 1 ? "" : "s"} · {flagged} flagged · {unresolved} to resolve
+            </span>
+          )}
+        </div>
+      )}
+      <div
+        className={`${moneyCardBody} cursor-pointer ${isDraft ? "bg-[#fffdf8] hover:bg-[#fcf5e9]" : "hover:bg-[#fdfcf9]"}`}
+        onClick={onToggle}
+      >
+        <div className={`${moneyIconTile} ${colors.tile}`}><Layers3 size={22} strokeWidth={1.6} /></div>
+        <div className="min-w-[180px] flex-1">
+          <p className="mb-1 text-[11px] font-medium text-[#987744]">
+            Situation de travaux{s.sourceFileName ? ` · ${s.sourceFileName}` : ""}
+          </p>
+          <h4 className={moneyCardTitle}>Situation nº{s.situationNumber}</h4>
+        </div>
+        <div className="mr-2 text-right">
+          <p className="text-[20px] font-semibold tracking-[-0.5px] tabular-nums"><Amount value={parseFloat(s.netHt)} denomination="HT" /></p>
+          <p className="mt-1 text-[11px] text-[#89939d]">Net this period</p>
+        </div>
+        <div className="flex w-[170px] flex-col items-stretch gap-2">
+          <span
+            className={`self-center rounded-full px-2.5 py-1 text-[10px] font-medium ${isDraft ? "bg-[#f7f0e4] text-[#9b7031]" : "bg-[#edf4ef] text-[#47715c]"}`}
+            data-testid={`chip-situation-status-${s.id}`}
+          >
+            {isDraft ? "Draft" : "Confirmed"}
+          </span>
+          <button
+            type="button"
+            className={`${moneyPrimaryButton} ${isDraft ? "bg-[#8b5e1b] hover:bg-[#704813]" : ""}`}
+            onClick={(e) => { e.stopPropagation(); onToggle(); }}
+            aria-expanded={isOpen}
+            data-testid={`button-toggle-situation-${s.id}`}
+          >
+            {isOpen ? "Close review" : isDraft ? "Review situation" : "View review"}
+            {isOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+          </button>
+        </div>
+      </div>
+      {isOpen && (
+        <div className="border-t border-[#e5e8eb] bg-[#f9faf9] px-5 py-3">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[12px] font-medium">Line-by-line review</span>
+            {s.sourceStorageKey && (
+              <button
+                type="button"
+                className={moneySecondaryButton}
+                onClick={onViewPdf}
+                data-testid={`button-view-situation-pdf-${s.id}`}
+              >
+                <FileText size={14} />View PDF
+              </button>
+            )}
+          </div>
+          <SituationReviewPanel situationId={s.id} devisId={devisId} isArchived={isArchived} />
+        </div>
+      )}
+      {!isOpen && s.sourceStorageKey && (
+        <div className={moneyCardFooter}>
+          <span>Contractor's situation PDF attached</span>
+          <button type="button" className={moneyFooterLink} onClick={onViewPdf} data-testid={`button-view-situation-pdf-${s.id}`}>
+            <FileText size={13} />View PDF
+          </button>
+        </div>
+      )}
+    </article>
   );
 }
 
@@ -382,80 +489,37 @@ export function SituationsSection({ devisId, isArchived }: { devisId: number; is
   const [openId, setOpenId] = useState<number | null>(null);
   const [pdfSituation, setPdfSituation] = useState<Situation | null>(null);
 
-  const toolbar = (
-    <div className="flex justify-end mb-2">
-      <SituationUploadButton devisId={devisId} isArchived={isArchived} />
-    </div>
-  );
-
-  if (isLoading) {
-    return <div className="py-4 text-center"><Loader2 size={16} className="animate-spin inline-block text-muted-foreground" /></div>;
-  }
-  if (situations.length === 0) {
-    return (
-      <div>
-        {toolbar}
-        <p className="text-[11px] text-muted-foreground text-center py-2" data-testid={`text-no-situations-${devisId}`}>No situations yet. Upload the contractor's situation PDF here; it is linked to this devis and opens for line-by-line review.</p>
-      </div>
-    );
-  }
-
   // Auto-open the latest draft (the one awaiting review).
   const draft = situations.find((s) => s.status === "draft");
   const effectiveOpenId = openId ?? draft?.id ?? null;
 
   return (
-    <div className="space-y-2">
-      {toolbar}
-      {situations.map((s) => {
-        const isOpen = effectiveOpenId === s.id;
-        return (
-          <div key={s.id} className="rounded-xl border border-[rgba(0,0,0,0.06)] bg-white/30" data-testid={`row-situation-${s.id}`}>
-            <div className="flex items-center gap-2 pr-2">
-            <button
-              type="button"
-              className="flex-1 min-w-0 flex items-center justify-between p-2 text-left"
-              onClick={() => setOpenId(isOpen ? -1 : s.id)}
-              data-testid={`button-toggle-situation-${s.id}`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                <span className="text-[11px] font-semibold">Situation nº{s.situationNumber}</span>
-                {s.sourceFileName && (
-                  <span className="text-[10px] text-muted-foreground truncate max-w-[220px]">{s.sourceFileName}</span>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-[12px] font-semibold text-foreground"><Amount value={parseFloat(s.netHt)} denomination="HT" /></span>
-                <span
-                  className={`text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-widest ${s.status === "confirmed" ? "bg-emerald-600 text-white" : "bg-amber-400 text-amber-950"}`}
-                  data-testid={`chip-situation-status-${s.id}`}
-                >
-                  {s.status === "confirmed" ? "Confirmed" : "Draft"}
-                </span>
-              </div>
-            </button>
-            {s.sourceStorageKey && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setPdfSituation(s)}
-                data-testid={`button-view-situation-pdf-${s.id}`}
-              >
-                <FileText size={12} />
-                <span className="text-[8px] font-bold uppercase tracking-widest">View PDF</span>
-              </Button>
-            )}
-            </div>
-            {isOpen && (
-              <div className="px-3 pb-3">
-                <SituationReviewPanel situationId={s.id} devisId={devisId} isArchived={isArchived} />
-              </div>
-            )}
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h5 className={moneyGroupTitle}>Situations de travaux <span className={moneyGroupCount}>{situations.length}</span></h5>
+        <SituationUploadButton devisId={devisId} isArchived={isArchived} />
+      </div>
+      {isLoading ? (
+        <div className="py-4 text-center"><Loader2 size={16} className="animate-spin inline-block text-muted-foreground" /></div>
+      ) : situations.length === 0 ? (
+        <div className={moneyEmptyState} data-testid={`text-no-situations-${devisId}`}>
+          <Layers3 size={23} strokeWidth={1.4} className="text-[#8c9aa6]" />
+          <div>
+            <p className="text-[13px] font-medium text-[#637482]">No situations yet</p>
+            <p className="mt-1 text-[11px] text-[#8a949d]">Upload the contractor's situation PDF here; it is linked to this devis and opens for line-by-line review.</p>
           </div>
-        );
-      })}
+        </div>
+      ) : situations.map((s) => (
+        <SituationCard
+          key={s.id}
+          situation={s}
+          devisId={devisId}
+          isArchived={isArchived}
+          isOpen={effectiveOpenId === s.id}
+          onToggle={() => setOpenId(effectiveOpenId === s.id ? -1 : s.id)}
+          onViewPdf={() => setPdfSituation(s)}
+        />
+      ))}
       {pdfSituation && (
         <PdfPopoutViewer
           devisCode={`Situation nº${pdfSituation.situationNumber}`}
