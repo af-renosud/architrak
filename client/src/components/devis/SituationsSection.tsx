@@ -38,12 +38,58 @@ interface SituationReviewLine {
   netAmount: string;
   checkStatus: string;
   checkNotes: string | null;
+  documentPercent: number | null;
+  documentAmount: number | null;
   flags: string[];
+}
+
+interface SituationDocumentCheck {
+  documentTotalHt: number | null;
+  unmatchedDocumentLines: { description: string; percentComplete: number | null; total: number | null }[];
 }
 
 interface SituationReview {
   situation: Situation;
   lines: SituationReviewLine[];
+  documentCheck?: SituationDocumentCheck;
+}
+
+const differs = (a: number, b: number) => Math.abs(a - b) > 0.005;
+
+/** The PDF's printed total HT matches neither the reviewed cumulative nor this period's net. */
+function totalMismatch(review: SituationReview): { lines: number; document: number } | null {
+  const document = review.documentCheck?.documentTotalHt;
+  if (document == null) return null;
+  const cumulative = parseFloat(review.situation.cumulativeHt);
+  const net = parseFloat(review.situation.netHt);
+  return differs(document, cumulative) && differs(document, net) ? { lines: cumulative, document } : null;
+}
+
+function DocumentReconciliation({ review, situationId }: { review: SituationReview; situationId: number }) {
+  const mismatch = totalMismatch(review);
+  const unmatched = review.documentCheck?.unmatchedDocumentLines ?? [];
+  if (!mismatch && unmatched.length === 0) {
+    if (review.documentCheck?.documentTotalHt == null) return null;
+    return <p className="mb-2 flex items-center gap-1.5 text-[11px] text-emerald-700" data-testid={`text-situation-total-ok-${situationId}`}>
+      <Check size={12} />Lines add up to the contractor's total of <Amount value={review.documentCheck.documentTotalHt} denomination="HT" />.
+    </p>;
+  }
+  return <div role="alert" className="mb-3 rounded-lg border border-rose-300 bg-rose-50 px-3 py-2.5 text-[12px] text-rose-900" data-testid={`alert-situation-total-mismatch-${situationId}`}>
+    {mismatch && <p className="flex flex-wrap items-center gap-1 font-semibold">
+      <AlertTriangle size={13} />Lines add up to <Amount value={mismatch.lines} denomination="HT" />, but the contractor's PDF shows{" "}
+      <Amount value={mismatch.document} denomination="HT" /> (difference <Amount value={Math.round((mismatch.document - mismatch.lines) * 100) / 100} denomination="HT" />).
+    </p>}
+    {unmatched.length > 0 && <div className={mismatch ? "mt-1.5" : ""}>
+      <p className={mismatch ? "" : "flex items-center gap-1 font-semibold"}>{!mismatch && <AlertTriangle size={13} />}
+        {unmatched.length === 1 ? "This PDF line was" : "These PDF lines were"} not matched to a devis line, so {unmatched.length === 1 ? "it is" : "they are"} counted at 0 %:</p>
+      <ul className="mt-1 list-disc space-y-0.5 pl-5" data-testid={`list-situation-unmatched-${situationId}`}>
+        {unmatched.map((u, i) => <li key={i}>{u.description || "(no wording)"}
+          {u.percentComplete != null && <> · {u.percentComplete}%</>}
+          {u.total != null && <> · <Amount value={u.total} denomination="HT" /></>}</li>)}
+      </ul>
+      <p className="mt-1 text-[11px]">Find the matching devis line below and enter its approved %.</p>
+    </div>}
+  </div>;
 }
 
 // Same palette as the devis LineItemWithCheck traffic-light rows.
@@ -118,6 +164,14 @@ function SituationLineRow({
             <span className="text-muted-foreground">—</span>
           )}
         </td>
+        <td className="py-1.5 px-2 text-[11px] text-right align-top tabular-nums" data-testid={`text-situation-line-amount-${line.id}`}>
+          <span className="font-medium"><Amount value={parseFloat(line.cumulativeAmount)} denomination="HT" /></span>
+          {line.documentAmount != null && differs(line.documentAmount, parseFloat(line.cumulativeAmount)) && (
+            <span className="block whitespace-nowrap text-[10px] font-semibold text-rose-600" title="Amount printed on the contractor's PDF for this line" data-testid={`text-situation-line-pdf-amount-${line.id}`}>
+              PDF <Amount value={line.documentAmount} denomination="HT" />
+            </span>
+          )}
+        </td>
         <td className="py-1.5 px-2">
           <div className="flex items-center justify-end gap-1">
             <Input
@@ -173,7 +227,7 @@ function SituationLineRow({
       </tr>
       {notesOpen && (
         <tr className={`border-l-[3px] ${colors.border}`}>
-          <td colSpan={6} className="px-2 pb-2 pt-0.5">
+          <td colSpan={7} className="px-2 pb-2 pt-0.5">
             <input
               type="text"
               className="w-full h-7 px-3 text-[11px] rounded-lg border-2 outline-hidden transition-colors bg-white disabled:opacity-50 disabled:cursor-not-allowed"
@@ -194,7 +248,7 @@ function SituationLineRow({
       )}
       {!notesOpen && notes && (
         <tr className={`border-l-[3px] ${colors.border}`}>
-          <td colSpan={6} className="px-2 pb-1 pt-0">
+          <td colSpan={7} className="px-2 pb-1 pt-0">
             <p className="text-[10px] text-[#c1a27b] italic truncate cursor-pointer" onClick={() => setNotesOpen(true)} data-testid={`text-situation-note-preview-${line.id}`}>
               <LinkifiedText text={notes} />
             </p>
@@ -259,6 +313,7 @@ function SituationReviewPanel({ situationId, devisId, isArchived }: { situationI
 
   return (
     <div>
+      <DocumentReconciliation review={review} situationId={situationId} />
       <div className="overflow-x-auto">
         <table className="w-full text-[11px]">
           <thead>
@@ -268,6 +323,7 @@ function SituationReviewPanel({ situationId, devisId, isArchived }: { situationI
               <th className="text-right py-1 px-2 font-black uppercase tracking-widest text-[8px]">Total HT</th>
               <th className="text-right py-1 px-2 font-black uppercase tracking-widest text-[8px]">Prev %</th>
               <th className="text-right py-1 px-2 font-black uppercase tracking-widest text-[8px]">Claimed %</th>
+              <th className="text-right py-1 px-2 font-black uppercase tracking-widest text-[8px]" title="Total HT × approved % (cumulative)">Amount</th>
               <th className="text-right py-1 px-2 font-black uppercase tracking-widest text-[8px]">Approved %</th>
             </tr>
           </thead>
@@ -397,6 +453,7 @@ function SituationCard({ situation: s, devisId, isArchived, isOpen, onToggle, on
   const lineCount = review?.lines.length ?? 0;
   const flagged = review?.lines.filter((l) => l.flags.length > 0).length ?? 0;
   const unresolved = review?.lines.filter((l) => (l.checkStatus || "unchecked") === "unchecked").length ?? 0;
+  const totalsDiffer = review ? totalMismatch(review) != null || (review.documentCheck?.unmatchedDocumentLines.length ?? 0) > 0 : false;
   const colors = MONEY_KIND_COLORS.situation;
   return (
     <article
@@ -415,6 +472,7 @@ function SituationCard({ situation: s, devisId, isArchived, isOpen, onToggle, on
           {review && (
             <span className="text-[11px] text-[#866a3d]">
               {lineCount} line{lineCount === 1 ? "" : "s"} · {flagged} flagged · {unresolved} to resolve
+              {totalsDiffer && <span className="ml-1 font-semibold text-rose-700" data-testid={`text-situation-totals-differ-${s.id}`}>· total differs from PDF</span>}
             </span>
           )}
         </div>

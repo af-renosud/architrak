@@ -102,3 +102,4 @@
 - [Devis-scoped uploads & backstop inbox](devis-scoped-uploads.md) — upload inside the devis = link; Gmail inbox is a simple 4-kind, client-name-anchored backstop, manual filing only.
 - [Quotation money section](quotation-money-section.md) — invoices/situations/avenants/avoirs live in the quotation "After signing"; Invoicing tab stays global, linked both ways.
 - [Clickable links in notes](clickable-note-links.md) — every read-only note/message display goes through LinkifiedText so pasted URLs open.
+- [Situation line matching](situation-line-matching.md) — 0 % lines are usually matching misses, not scrape misses; check ai_extracted_data first.

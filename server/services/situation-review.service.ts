@@ -16,10 +16,12 @@
  * The baseline is always read from the latest confirmed situation row —
  * never derived via max()/sum() (see server-authoritative money rules).
  */
+import { z } from "zod";
 import { storage } from "../storage";
 import { roundCurrency } from "@shared/financial-utils";
 import type { Devis, DevisLineItem, Situation, SituationLine } from "@shared/schema";
 import type { ParsedDocument } from "../gmail/document-parser";
+import { matchSituationLines, type ParsedSituationLine } from "./situation-line-matching";
 
 export class SituationReviewError extends Error {
   constructor(message: string, public status: number = 409) {
@@ -28,65 +30,24 @@ export class SituationReviewError extends Error {
   }
 }
 
-function normalizeDesc(s: string): string {
-  return s
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-}
-
 function clampPercent(v: number | undefined | null): number | null {
   if (v == null || !Number.isFinite(v)) return null;
   return Math.min(100, Math.max(0, roundCurrency(v)));
 }
 
 /**
- * Map parsed situation lines onto devis line items.
- * Strategy: exact normalized-description match first, then containment
- * match, then (only when the counts are equal) positional fallback.
- * Returns claimed % per devis line item id; unmatched devis lines get null
- * (treated as "no claim this period" → claimed = previous).
+ * Claimed % per devis line item id, via the shared situation line matcher.
+ * Unmatched devis lines get null ("no claim this period" → claimed = previous).
  */
 export function mapClaimedPercents(
   devisLines: DevisLineItem[],
   parsedLines: NonNullable<ParsedDocument["lineItems"]>,
 ): Map<number, number | null> {
-  const result = new Map<number, number | null>();
-  const remaining = parsedLines.map((pl, idx) => ({ pl, idx, norm: normalizeDesc(pl.description || "") }));
-  const taken = new Set<number>();
-
-  const sorted = [...devisLines].sort((a, b) => a.lineNumber - b.lineNumber);
-  for (const dl of sorted) {
-    const norm = normalizeDesc(dl.description);
-    let found = remaining.find((r) => !taken.has(r.idx) && r.norm && r.norm === norm);
-    if (!found) {
-      found = remaining.find(
-        (r) =>
-          !taken.has(r.idx) &&
-          r.norm.length >= 8 &&
-          norm.length >= 8 &&
-          (r.norm.includes(norm) || norm.includes(r.norm)),
-      );
-    }
-    if (found) {
-      taken.add(found.idx);
-      result.set(dl.id, clampPercent(found.pl.percentComplete));
-    } else {
-      result.set(dl.id, null);
-    }
-  }
-
-  // Positional fallback: only safe when nothing matched by text AND the
-  // document has exactly one parsed line per devis line.
-  const anyMatched = taken.size > 0;
-  if (!anyMatched && parsedLines.length === sorted.length) {
-    sorted.forEach((dl, i) => {
-      result.set(dl.id, clampPercent(parsedLines[i].percentComplete));
-    });
-  }
-  return result;
+  const matched = matchSituationLines(devisLines, parsedLines);
+  return new Map(devisLines.map((dl) => {
+    const idx = matched.get(dl.id);
+    return [dl.id, idx == null ? null : clampPercent(parsedLines[idx].percentComplete)];
+  }));
 }
 
 /** Baseline: approved % + cumulative amount per devis line from the latest confirmed situation. */
@@ -369,9 +330,31 @@ export interface SituationReviewLine {
   netAmount: string;
   checkStatus: string;
   checkNotes: string | null;
+  /** What the contractor's PDF says for this line, when it was matched. */
+  documentPercent: number | null;
+  documentAmount: number | null;
   /** Review flags computed server-side (advisory, don't block): */
   flags: string[];
 }
+
+/**
+ * Reconciliation of the review against the contractor's PDF as read at
+ * import: its printed total HT and any PDF lines carrying a claim that could
+ * not be matched to a devis line (those are counted at 0 % until fixed).
+ */
+export interface SituationDocumentCheck {
+  documentTotalHt: number | null;
+  unmatchedDocumentLines: { description: string; percentComplete: number | null; total: number | null }[];
+}
+
+const storedExtraction = z.object({
+  amountHt: z.number().nullable().optional(),
+  lineItems: z.array(z.object({
+    description: z.string().nullable().optional(),
+    percentComplete: z.number().nullable().optional(),
+    total: z.number().nullable().optional(),
+  })).optional(),
+});
 
 /**
  * Full review payload: situation + lines joined with devis line metadata,
@@ -389,6 +372,17 @@ export async function getSituationReview(situationId: number) {
   const byId = new Map(devisLines.map((d) => [d.id, d]));
   const lines = await storage.getSituationLines(situationId);
 
+  const extraction = storedExtraction.safeParse(situation.aiExtractedData);
+  const parsedLines: ParsedSituationLine[] = extraction.success ? extraction.data.lineItems ?? [] : [];
+  const matched = matchSituationLines(devisLines, parsedLines);
+  const matchedIdx = new Set(matched.values());
+  const documentCheck: SituationDocumentCheck = {
+    documentTotalHt: extraction.success ? extraction.data.amountHt ?? null : null,
+    unmatchedDocumentLines: parsedLines
+      .filter((pl, idx) => !matchedIdx.has(idx) && (pl.percentComplete != null || pl.total != null))
+      .map((pl) => ({ description: pl.description ?? "", percentComplete: pl.percentComplete ?? null, total: pl.total ?? null })),
+  };
+
   const reviewLines: SituationReviewLine[] = [];
   for (const line of lines) {
     const dl = byId.get(line.devisLineItemId);
@@ -404,6 +398,8 @@ export async function getSituationReview(situationId: number) {
       if (claimed - previousPercent > 50) flags.push("jump");
       if (dl.checkStatus === "red" && claimed > previousPercent) flags.push("claim_on_rejected");
     }
+    const docIdx = matched.get(dl.id);
+    const docLine = docIdx == null ? undefined : parsedLines[docIdx];
     reviewLines.push({
       id: line.id,
       devisLineItemId: dl.id,
@@ -418,11 +414,13 @@ export async function getSituationReview(situationId: number) {
       netAmount: line.netAmount,
       checkStatus: line.checkStatus,
       checkNotes: line.checkNotes,
+      documentPercent: docLine?.percentComplete ?? null,
+      documentAmount: docLine?.total ?? null,
       flags,
     });
   }
   reviewLines.sort((a, b) => a.lineNumber - b.lineNumber);
-  return { situation, lines: reviewLines };
+  return { situation, lines: reviewLines, documentCheck };
 }
 
 /**
