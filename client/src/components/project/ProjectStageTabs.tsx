@@ -28,7 +28,7 @@ const PRIMARY_META: Record<ProjectPrimaryTab, { label: string; icon: LucideIcon 
   overview: { label: "Overview", icon: BarChart3 },
   inbox: { label: "Inbox", icon: Inbox },
   quotations: { label: "Quotations", icon: FileText },
-  payments: { label: "Payments", icon: Wallet },
+  payments: { label: "Invoicing", icon: Wallet },
   fees: { label: "Fees", icon: Coins },
 };
 

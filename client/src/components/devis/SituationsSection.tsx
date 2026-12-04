@@ -306,8 +306,11 @@ function SituationReviewPanel({ situationId, devisId, isArchived }: { situationI
   );
 }
 
-/** Upload a situation PDF straight onto this devis: choosing the devis is the link. */
-function SituationUploadButton({ devisId, isArchived }: { devisId: number; isArchived: boolean }) {
+/**
+ * Upload a situation PDF straight onto this devis: choosing the devis is the link.
+ * Returns a trigger plus the hidden file input that must be rendered once.
+ */
+export function useSituationUpload(devisId: number) {
   const { toast } = useToast();
   const fileRef = useRef<HTMLInputElement>(null);
   const uploadMutation = useMutation({
@@ -327,7 +330,7 @@ function SituationUploadButton({ devisId, isArchived }: { devisId: number; isArc
       toast({
         title: data.outcome === "created" ? `Situation n°${data.situationNumber} created for review` : `PDF attached to Situation n°${data.situationNumber}`,
         description: data.outcome === "created"
-          ? `Review each line's claimed percentage below, then confirm.${numberNote}`
+          ? `Review each line's claimed percentage in the Situations tab, then confirm.${numberNote}`
           : "The signed PDF is now attached to the existing situation record.",
       });
     },
@@ -335,30 +338,38 @@ function SituationUploadButton({ devisId, isArchived }: { devisId: number; isArc
       toast({ title: "Situation upload failed", description: error.message, variant: "destructive" });
     },
   });
+  const input = (
+    <input
+      ref={fileRef}
+      type="file"
+      accept=".pdf"
+      className="hidden"
+      onChange={(e) => {
+        const file = e.target.files?.[0];
+        if (file) uploadMutation.mutate(file);
+        e.target.value = "";
+      }}
+      data-testid={`input-situation-file-${devisId}`}
+    />
+  );
+  return { choose: () => fileRef.current?.click(), input, isPending: uploadMutation.isPending };
+}
+
+function SituationUploadButton({ devisId, isArchived }: { devisId: number; isArchived: boolean }) {
+  const upload = useSituationUpload(devisId);
   return (
     <>
       <Button
         variant="outline"
         size="sm"
-        onClick={() => fileRef.current?.click()}
-        disabled={isArchived || uploadMutation.isPending}
+        onClick={upload.choose}
+        disabled={isArchived || upload.isPending}
         data-testid={`button-upload-situation-${devisId}`}
       >
-        {uploadMutation.isPending ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
-        <span className="text-[8px] font-bold uppercase tracking-widest">{uploadMutation.isPending ? "Reading PDF…" : "Upload Situation"}</span>
+        {upload.isPending ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
+        <span className="text-[8px] font-bold uppercase tracking-widest">{upload.isPending ? "Reading PDF…" : "Upload Situation"}</span>
       </Button>
-      <input
-        ref={fileRef}
-        type="file"
-        accept=".pdf"
-        className="hidden"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          if (file) uploadMutation.mutate(file);
-          e.target.value = "";
-        }}
-        data-testid={`input-situation-file-${devisId}`}
-      />
+      {upload.input}
     </>
   );
 }

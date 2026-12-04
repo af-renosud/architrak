@@ -207,7 +207,9 @@ test.describe("Devis — quick-action Facture / Avenant buttons (task #97)", () 
       await expect(page.getByTestId(`button-quick-upload-invoice-${lId}`)).toBeVisible();
 
       // ---------- 1. Quick Facture opens dialog WITHOUT toggling the row ----------
+      // Mode B quotations offer situation or invoice from one card button.
       await quickFactureS.click();
+      await page.getByTestId(`menu-upload-invoice-${sId}`).click();
       const factureDropzoneS = page.getByTestId(`dropzone-invoice-upload-${sId}`);
       await expect(factureDropzoneS).toBeVisible();
       // The in-panel button only renders when the row is expanded; it must
@@ -246,6 +248,7 @@ test.describe("Devis — quick-action Facture / Avenant buttons (task #97)", () 
 
       // Quick button on the same expanded row also opens the canonical dialog.
       await page.getByTestId(`button-quick-upload-invoice-${mId}`).click();
+      await page.getByTestId(`menu-upload-invoice-${mId}`).click();
       await expect(page.getByTestId(`dropzone-invoice-upload-${mId}`)).toBeVisible();
       await page.keyboard.press("Escape");
 

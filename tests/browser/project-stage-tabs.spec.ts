@@ -3,7 +3,7 @@ import { Client } from "pg";
 
 /**
  * Project page grouped into five stage tabs (Overview, Inbox, Quotations,
- * Payments, Fees). Old `?tab=` addresses — including those already sent in
+ * Invoicing, Fees). Old `?tab=` addresses — including those already sent in
  * emails (tab=devis, tab=factures, tab=intake) and item deep links — must
  * land on the new tab and the matching sub-view.
  *

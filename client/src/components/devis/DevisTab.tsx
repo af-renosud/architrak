@@ -62,7 +62,8 @@ import {
 import { z } from "zod";
 import { AdvisoriesList, AdvisoryBadge } from "@/components/advisories/AdvisoriesList";
 import { DevisTranslationSection } from "@/components/devis/DevisTranslationSection";
-import { SituationsSection } from "@/components/devis/SituationsSection";
+import { SituationsSection, useSituationUpload } from "@/components/devis/SituationsSection";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { PdfPopoutViewer } from "@/components/devis/PdfPopoutViewer";
 import { SignedPdfQuickLink } from "@/components/devis/SignedPdfQuickLink";
 import { ContractorCopyCardStatus } from "@/components/devis/ContractorCopyCardStatus";
@@ -1234,6 +1235,9 @@ function DevisRow({ d, projectId, contractors, lots, isArchived, expanded, openC
                 </Button>
                 {replacementBlock && <p id={`replacement-block-${d.id}`} className="mt-1 text-[10px] text-muted-foreground">{replacementBlock}</p>}
               </div>
+              {!isVoid && (
+                <AddInvoiceButton devisId={d.id} isModeB={d.invoicingMode === "mode_b"} isArchived={isArchived} onInvoice={() => setInvoiceOpen(true)} />
+              )}
               {nextActionEligible(d, isArchived) && <QuotationNextActionFlag devisId={d.id} projectId={projectId} controller={nextActions} onExpand={onExpandForAction} />}
               <div className="flex w-full min-w-0 flex-col gap-3 md:flex-row md:items-start" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}>
                 <ProjectSharePublishControl projectId={projectId} devisId={d.id} quotation={d} isArchived={isArchived} />
@@ -1336,25 +1340,6 @@ function DevisRow({ d, projectId, contractors, lots, isArchived, expanded, openC
                   </Tooltip>
                   {!isVoid ? (
                     <>
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            variant="outline"
-                            size="icon"
-                            className="h-8 w-8"
-                            disabled={isArchived}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setInvoiceOpen(true);
-                            }}
-                            data-testid={`button-quick-upload-invoice-${d.id}`}
-                            aria-label="Téléverser une facture"
-                          >
-                            <Receipt size={13} />
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent side="top" className="text-[10px]">Téléverser une facture</TooltipContent>
-                      </Tooltip>
                       <Tooltip>
                         <TooltipTrigger asChild>
                           <Button
@@ -5002,6 +4987,53 @@ type InsuranceOverrideWire = {
   overriddenByUserEmail: string;
   createdAt: string;
 };
+
+/**
+ * Primary "add invoice" action on the quotation card. Mode B quotations are
+ * billed by situations, so they offer both a situation and a plain invoice.
+ */
+function AddInvoiceButton({ devisId, isModeB, isArchived, onInvoice }: {
+  devisId: number;
+  isModeB: boolean;
+  isArchived: boolean;
+  onInvoice: () => void;
+}) {
+  const situation = useSituationUpload(devisId);
+  const className = "border-[#0B2545]/40 font-semibold text-[#0B2545] gap-1.5";
+  if (!isModeB) {
+    return (
+      <Button type="button" variant="outline" size="sm" className={className} disabled={isArchived}
+        onClick={event => { event.stopPropagation(); onInvoice(); }}
+        data-testid={`button-quick-upload-invoice-${devisId}`}>
+        <Receipt size={13} /> Add invoice
+      </Button>
+    );
+  }
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" variant="outline" size="sm" className={className} disabled={isArchived || situation.isPending}
+            onClick={event => event.stopPropagation()}
+            data-testid={`button-quick-upload-invoice-${devisId}`}>
+            {situation.isPending ? <Loader2 size={13} className="animate-spin" /> : <Receipt size={13} />}
+            {situation.isPending ? "Reading situation…" : "Add invoice / situation"}
+            <ChevronDown size={12} />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" onClick={event => event.stopPropagation()}>
+          <DropdownMenuItem onSelect={situation.choose} data-testid={`menu-upload-situation-${devisId}`}>
+            Situation (progress claim PDF)
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={onInvoice} data-testid={`menu-upload-invoice-${devisId}`}>
+            Invoice (facture PDF)
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {situation.input}
+    </>
+  );
+}
 
 function InsurancePanel({
   devisId,
