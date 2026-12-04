@@ -757,7 +757,7 @@ export default function ProjectDetail() {
       priceType: "forfaitaire", totalHt: "0.00", totalTtc: "0.00",
       retenueGarantiePercent: "5.00", paymentSchedule: null, signedDate: null, status: "draft",
       hasBankGuarantee: false, isProrataManager: false,
-      acompteRecoupmentRule: "asap", acompteRecoupmentPercent: null, acompteRecoupmentThresholdPercent: null,
+      acompteRecoupmentRule: "progress", acompteRecoupmentPercent: null, acompteRecoupmentThresholdPercent: null,
       tvaRatePercent: null, tvaAutoliquidation: false,
       receptionDate: null,
     },
@@ -1859,7 +1859,7 @@ export default function ProjectDetail() {
                       priceType: "forfaitaire", totalHt: "0.00", totalTtc: "0.00",
                       retenueGarantiePercent: "5.00", paymentSchedule: null, signedDate: null, status: "draft",
                       hasBankGuarantee: false, isProrataManager: false,
-                      acompteRecoupmentRule: "asap", acompteRecoupmentPercent: null, acompteRecoupmentThresholdPercent: null,
+                      acompteRecoupmentRule: "progress", acompteRecoupmentPercent: null, acompteRecoupmentThresholdPercent: null,
       tvaRatePercent: null, tvaAutoliquidation: false,
                       receptionDate: null,
                     });
@@ -1997,9 +1997,10 @@ export default function ProjectDetail() {
                             field.onChange(v);
                             if (v !== "percent") marcheForm.setValue("acompteRecoupmentPercent", null);
                             if (v !== "progress_threshold") marcheForm.setValue("acompteRecoupmentThresholdPercent", null);
-                          }} value={field.value ?? "asap"}>
+                          }} value={field.value ?? "progress"}>
                             <FormControl><SelectTrigger data-testid="select-marche-acompte-rule"><SelectValue /></SelectTrigger></FormControl>
                             <SelectContent>
+                              <SelectItem value="progress">Au prorata de l'avancement</SelectItem>
                               <SelectItem value="asap">Dès le premier certificat (asap)</SelectItem>
                               <SelectItem value="percent">% de chaque certificat</SelectItem>
                               <SelectItem value="progress_threshold">À partir d'un seuil d'avancement</SelectItem>

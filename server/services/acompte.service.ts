@@ -35,16 +35,56 @@ import { resolveCertificatTvaDecision } from "./certificat-deductions.service";
 export type AcompteState = "none" | "pending" | "invoiced" | "paid" | "applied";
 
 /**
+ * A deposit invoice certified on an ordinary progress certificate (possible
+ * before deposit invoices were refused there, or when an already-certified
+ * invoice is later linked as the devis's deposit invoice) is a deposit
+ * payment, not work done. Counting it as works inflates every later
+ * certificate's cumulative works and retenue, and the deposit is then
+ * recovered on top. Mark such a certificate as that devis's deposit
+ * certificate so it leaves the works chain and its payment is recovered
+ * like any other deposit. Only certificates whose sources are exactly the
+ * deposit invoice qualify. Idempotent.
+ */
+export async function reclassifyDepositPaidAsWorks(projectId: number): Promise<number[]> {
+  const result = await db.execute<{ id: number }>(sql`
+    UPDATE certificats c SET acompte_devis_id = d.id
+    FROM devis d
+    WHERE d.project_id = ${projectId}
+      AND d.acompte_invoice_id IS NOT NULL
+      AND c.project_id = d.project_id
+      AND c.contractor_id = d.contractor_id
+      AND c.acompte_devis_id IS NULL
+      AND c.status <> 'superseded'
+      AND c.certificate_track = 'contractor_works'
+      AND EXISTS (
+        SELECT 1 FROM certificat_sources s
+        WHERE s.certificat_id = c.id AND s.invoice_id = d.acompte_invoice_id
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM certificat_sources s
+        WHERE s.certificat_id = c.id AND (s.invoice_id IS DISTINCT FROM d.acompte_invoice_id OR s.situation_id IS NOT NULL)
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM certificats o
+        WHERE o.acompte_devis_id = d.id AND o.status <> 'superseded'
+      )
+    RETURNING c.id
+  `);
+  return result.rows.map((row) => Number(row.id));
+}
+
+/**
  * Move every open deposit on the project to "paid" once it has been certified
  * in an issued (sealed or ready/sent/paid, non-superseded) certificate: either its own deposit
  * certificate, or a certificate that includes the facture d'acompte. Idempotent.
  */
 export async function settleCertifiedDeposits(projectId: number): Promise<number[]> {
+  await reclassifyDepositPaidAsWorks(projectId);
   const result = await db.execute<{ id: number }>(sql`
     UPDATE devis d SET
       acompte_state = 'paid',
       acompte_paid_at = now(),
-      acompte_paid_via = CASE WHEN EXISTS (
+      acompte_paid_via = CASE WHEN d.acompte_invoice_id IS NULL AND EXISTS (
         SELECT 1 FROM certificats c
         WHERE c.acompte_devis_id = d.id AND c.status <> 'superseded' AND (c.pdf_storage_key IS NOT NULL OR c.status IN ('ready', 'sent', 'paid'))
       ) THEN 'certificat_no_invoice' ELSE 'invoice' END,

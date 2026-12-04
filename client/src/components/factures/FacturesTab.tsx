@@ -30,6 +30,8 @@ import { AdvisoriesList, AdvisoryBadge } from "@/components/advisories/Advisorie
 import { TvaDerivedHint } from "@/components/ui/tva-derived-hint";
 import { type ReactNode } from "react";
 import { Amount } from "@/components/ui/amount";
+import { AcompteRecoveryNote } from "@/components/certificats/AcompteRecoveryNote";
+import type { CertificatDeductionExplanation } from "@shared/certificat-preview";
 import { formatCurrency as fmt } from "@/lib/utils";
 import { useInvoiceReviewAmounts } from "./invoice-review-amounts";
 import { InvoiceDepositContext, InvoiceAmountCalculationHint, InvoiceRequestConflictNotice } from "./InvoiceDepositContext";
@@ -102,6 +104,7 @@ interface CertificatPreview {
     netToPayTtc: string;
   };
   nextRef: string;
+  acompteRecovery?: CertificatDeductionExplanation["acompteRecovery"] | null;
   supplierReadiness: {
     supplierName: string;
     siret: string | null;
@@ -233,7 +236,10 @@ function CreateCertificatDialog({
               {row("Retenue de garantie (cumul)", <Amount value={parseFloat(preview.deductions.retenueGarantie)} denomination="HT" />)}
               {row("Compte prorata (période)", <Amount value={parseFloat(preview.deductions.periodProrataDeduction)} denomination="HT" />)}
               {parseFloat(preview.deductions.periodAcompteRecoupment) > 0 &&
-                row("Récupération acompte (période)", <>− <Amount value={parseFloat(preview.deductions.periodAcompteRecoupment)} denomination="HT" /></>)}
+                <>
+                  {row("Récupération acompte (période)", <>− <Amount value={parseFloat(preview.deductions.periodAcompteRecoupment)} denomination="HT" /></>)}
+                  <AcompteRecoveryNote recovery={preview.acompteRecovery} />
+                </>}
               {row("Net à payer HT", <Amount value={parseFloat(preview.deductions.netToPayHt)} denomination="HT" />, { bold: true, testId: "text-preview-net-ht" })}
               {row(
                 preview.deductions.tvaAutoliquidation ? "TVA (autoliquidation)" : `TVA (${preview.deductions.tvaRatePercent} %)`,
@@ -451,7 +457,10 @@ export function CreateMultiCertificatDialog({
               {row("Retenue de garantie (cumul)", <Amount value={parseFloat(preview.deductions.retenueGarantie)} denomination="HT" />)}
               {row("Compte prorata (période)", <Amount value={parseFloat(preview.deductions.periodProrataDeduction)} denomination="HT" />)}
               {parseFloat(preview.deductions.periodAcompteRecoupment) > 0 &&
-                row("Récupération acompte (période)", <>− <Amount value={parseFloat(preview.deductions.periodAcompteRecoupment)} denomination="HT" /></>)}
+                <>
+                  {row("Récupération acompte (période)", <>− <Amount value={parseFloat(preview.deductions.periodAcompteRecoupment)} denomination="HT" /></>)}
+                  <AcompteRecoveryNote recovery={preview.acompteRecovery} />
+                </>}
               {row("Net à payer HT", <Amount value={parseFloat(preview.deductions.netToPayHt)} denomination="HT" />, { bold: true, testId: "text-preview-multi-net-ht" })}
               {row(
                 preview.deductions.tvaAutoliquidation ? "TVA (autoliquidation)" : `TVA (${preview.deductions.tvaRatePercent} %)`,

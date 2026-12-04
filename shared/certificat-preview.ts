@@ -18,4 +18,16 @@ export interface CertificatDeductionExplanation {
     /** HT amount to which the configured/default rate applies. */
     baseHt: string;
   };
+  /** How the deposit recovery on this certificat was computed. */
+  acompteRecovery?: {
+    /** Rule actually applied (progress rules fall back to asap without a contract total). */
+    rule: "asap" | "percent" | "progress_threshold" | "progress";
+    ruleSource: "marche" | "default";
+    /** Deposit paid to the contractor (HT) that is being recovered. */
+    paidAcompteHt: string;
+    contractTotalHt: string | null;
+    contractTotalSource: "marche" | "signed_quotations" | null;
+    /** Progress % (2 decimals) applied for the 'progress' rule. */
+    progressPercent: string | null;
+  };
 }

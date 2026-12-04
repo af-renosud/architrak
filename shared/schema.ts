@@ -2876,7 +2876,7 @@ export const insertMarcheSchema = createInsertSchema(marches, {
   // Task #462 — acompte recoupment configuration must be well-formed at the
   // boundary: an unknown rule or out-of-range percent would silently change
   // how a paid deposit is recovered on certificats.
-  acompteRecoupmentRule: z.enum(["asap", "percent", "progress_threshold"]).optional(),
+  acompteRecoupmentRule: z.enum(["asap", "percent", "progress_threshold", "progress"]).optional(),
   // Strict scale-2 decimal strings: `parseFloat` would accept trailing junk
   // ("10oops") and >2 decimals that numeric(5,2) silently rounds (0.001 →
   // 0.00 turns the percent rule into its full-recovery fallback). Require

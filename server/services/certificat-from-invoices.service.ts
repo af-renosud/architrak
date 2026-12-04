@@ -9,6 +9,7 @@ import { invoiceRequestConflict } from "../../shared/invoice-request-guard";
 // `certificat_sources` at creation (one row per facture). The single-invoice
 // endpoint is a thin wrapper around this service.
 
+import { reclassifyDepositPaidAsWorks } from "./acompte.service";
 import { allocateCertificateRef, storage } from "../storage";
 import { db } from "../db";
 import {
@@ -483,6 +484,9 @@ export async function deriveCertificatFromInvoices(
   }
 
   const periodClaimHt = Math.round(rows.reduce((s, r) => s + r.periodClaimHt, 0) * 100) / 100;
+  // A deposit once certified as works must leave the works chain before the
+  // prior certificate is read (see reclassifyDepositPaidAsWorks).
+  await reclassifyDepositPaidAsWorks(first.projectId);
   const prior = await latestPriorProgressCert(first.projectId, first.contractorId);
   const totalWorksHt = (prior ? parseFloat(prior.totalWorksHt) : 0) + periodClaimHt;
     // Deposit recovered on the prior certificat must stay counted as already

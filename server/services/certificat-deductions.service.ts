@@ -1,5 +1,6 @@
 import { storage } from "../storage";
-import { computeCertificatDeductions, computeEffectiveTvaRatePercent } from "@shared/financial-utils";
+import { acompteProgressPercent, computeCertificatDeductions, computeEffectiveTvaRatePercent, roundCurrency, type AcompteRecoupmentRule } from "@shared/financial-utils";
+import { quotationCommitmentStatus } from "@shared/quotation-commitment";
 import { assertPvReceptionForSolde } from "./pv-reception.service";
 import { settleCertifiedDeposits } from "./acompte.service";
 import type { Contractor, Devis, Marche } from "@shared/schema";
@@ -278,9 +279,8 @@ async function resolveCertificatDeductionsInternal(
   // Task #457 — superseded certificats were replaced by a reissue; their
   // cumulative figures are corrected history and must never feed a later
   // certificat's math (the replacement carries the corrected cumulatives).
-  const priorCerts = (
-    await storage.getCertificatsByProjectAndContractor(input.projectId, input.contractorId)
-  ).filter(
+  const contractorCerts = await storage.getCertificatsByProjectAndContractor(input.projectId, input.contractorId);
+  const priorCerts = contractorCerts.filter(
     (c) =>
       c.id !== input.excludeCertificatId &&
       c.status !== "superseded" &&
@@ -345,6 +345,10 @@ async function resolveCertificatDeductionsInternal(
   // deposits are handled through the credit-note path.
   await settleCertifiedDeposits(input.projectId);
   const devisList = await storage.getDevisByProject(input.projectId);
+  // A deposit paid through a deposit certificate is recovered at the amount
+  // that certificate actually paid (HT): a legacy deposit certified with a
+  // retenue withheld paid less than the deposit, and recovering the full
+  // deposit would take that withheld retenue from the contractor for good.
   const paidAcompteAmount = devisList
     .filter((d) =>
       d.contractorId === input.contractorId &&
@@ -352,7 +356,29 @@ async function resolveCertificatDeductionsInternal(
       d.signOffStage !== "void" &&
       d.acompteState === "paid",
     )
-    .reduce((sum, d) => sum + (parseFloat(d.acompteAmountHt ?? "0") || 0), 0);
+    .reduce((sum, d) => {
+      const depositCert = contractorCerts.find((c) =>
+        c.acompteDevisId === d.id && c.status !== "superseded" && c.id !== input.excludeCertificatId);
+      const paid = depositCert ? parseFloat(depositCert.netToPayHt ?? "0") : parseFloat(d.acompteAmountHt ?? "0");
+      return sum + (paid || 0);
+    }, 0);
+  // Contract total for progress-based recovery: the marché total when one
+  // exists, else the contractor's signed quotations on this project.
+  const signedQuotationsHt = devisList
+    .filter((d) => d.contractorId === input.contractorId && quotationCommitmentStatus(d) === "signed")
+    .reduce((sum, d) => sum + (parseFloat(d.amountHt ?? "0") || 0), 0);
+  const marcheTotalHt = toNumberOrNull(marche?.totalHt);
+  const contractTotalHt = marcheTotalHt != null && marcheTotalHt > 0
+    ? marcheTotalHt
+    : signedQuotationsHt > 0 ? roundCurrency(signedQuotationsHt) : null;
+  const contractTotalSource = contractTotalHt == null ? null : marcheTotalHt != null && marcheTotalHt > 0 ? "marche" as const : "signed_quotations" as const;
+  // Owner decision: without a marché rule, the deposit is recovered in
+  // proportion to progress, as contractors amortise it on their situations.
+  const configuredRecoveryRule: AcompteRecoupmentRule = (marche?.acompteRecoupmentRule as AcompteRecoupmentRule | undefined) ?? "progress";
+  const appliedRecoveryRule: AcompteRecoupmentRule =
+    (configuredRecoveryRule === "progress" || configuredRecoveryRule === "progress_threshold") && contractTotalHt == null
+      ? "asap"
+      : configuredRecoveryRule;
 
   const tvaDecision =
     input.resolvedTvaDecision ??
@@ -381,10 +407,10 @@ async function resolveCertificatDeductionsInternal(
     prorataOverride: toNumberOrNull(input.prorataOverride),
     paidAcompteAmount,
     priorCumulativeAcompteRecoupment,
-    acompteRecoupmentRule: (marche?.acompteRecoupmentRule as "asap" | "percent" | "progress_threshold" | undefined) ?? "asap",
+    acompteRecoupmentRule: configuredRecoveryRule,
     acompteRecoupmentPercent: toNumberOrNull(marche?.acompteRecoupmentPercent),
     acompteRecoupmentThresholdPercent: toNumberOrNull(marche?.acompteRecoupmentThresholdPercent),
-    contractTotalHt: toNumberOrNull(marche?.totalHt),
+    contractTotalHt,
     isSolde,
     releaseRetenue,
   });
@@ -419,6 +445,16 @@ async function resolveCertificatDeductionsInternal(
         ratePercent: retentionRatePercent.toFixed(2),
         rateSource: retentionRateSource,
         baseHt: result.grossCumulativeHt.toFixed(2),
+      },
+      acompteRecovery: {
+        rule: appliedRecoveryRule,
+        ruleSource: marche ? "marche" : "default",
+        paidAcompteHt: roundCurrency(paidAcompteAmount).toFixed(2),
+        contractTotalHt: contractTotalHt?.toFixed(2) ?? null,
+        contractTotalSource,
+        progressPercent: appliedRecoveryRule === "progress" && contractTotalHt != null
+          ? acompteProgressPercent(result.grossCumulativeHt, contractTotalHt).toFixed(2)
+          : null,
       },
     },
   };

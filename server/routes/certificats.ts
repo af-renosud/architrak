@@ -1,3 +1,5 @@
+import type { CertificatDeductionExplanation } from "@shared/certificat-preview";
+import { reclassifyDepositPaidAsWorks } from "../services/acompte.service";
 import { Router } from "express";
 import { requireAuth } from "../auth/middleware";
 import { getCertificateInvoiceDescription } from "../services/certificate-invoice-description.service";
@@ -517,6 +519,7 @@ async function resolvePriorProgressBasis(
   newDateIssued?: string | null,
   opts: { requireDate?: boolean } = {},
 ): Promise<PriorProgressBasis> {
+  await reclassifyDepositPaidAsWorks(projectId);
   const undated = (await storage.getCertificatsByProjectAndContractor(projectId, contractorId)).find(
     (c) =>
       c.status !== "superseded" &&
@@ -2252,6 +2255,7 @@ async function buildPreviewPayload(
       ? d.supplierDirectPayment.readiness
       : null;
   let deductions;
+  let acompteRecovery: CertificatDeductionExplanation["acompteRecovery"] | null = null;
   if (d.certificateTrack === "supplier_direct_payment") {
     deductions = {
       retenueGarantie: "0.00",
@@ -2271,7 +2275,7 @@ async function buildPreviewPayload(
     };
   } else {
     try {
-      deductions = await resolveCertificatDeductions({
+      const resolved = await resolveCertificatDeductionsWithExplanation({
         projectId: d.projectId,
         contractorId: d.contractorId,
         totalWorksHt: d.totalWorksHt,
@@ -2283,6 +2287,8 @@ async function buildPreviewPayload(
           amountTtc: r.amountTtc,
         })),
       });
+      deductions = resolved.deductions;
+      acompteRecovery = resolved.explanation.acompteRecovery ?? null;
     } catch (err) {
       const mapped = mapSoldeError(err);
       if (mapped) return res.status(mapped.status).json(mapped.body);
@@ -2311,6 +2317,7 @@ async function buildPreviewPayload(
       mode: firstRow.mode,
     },
     deductions,
+    acompteRecovery,
     supplierReadiness: supplierReadiness
       ? {
           supplierName: supplierReadiness.supplier.name,

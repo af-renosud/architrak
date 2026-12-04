@@ -81,6 +81,14 @@ describe("certificat deduction preview explanation", () => {
         rateSource: "marche",
         baseHt: "4600.00",
       },
+      acompteRecovery: {
+        rule: "asap",
+        ruleSource: "marche",
+        paidAcompteHt: "0.00",
+        contractTotalHt: "10000.00",
+        contractTotalSource: "marche",
+        progressPercent: null,
+      },
     });
     expect(deductions).toMatchObject({
       retenueGarantie: "230.00",

@@ -229,7 +229,12 @@ export function checkInvoiceSetTvaCompatibility(invoices: ReadonlyArray<InvoiceT
 //                         thresholdPercent of the contract total, then full
 //                         recoupment. Degrades to 'asap' when the contract
 //                         total is unknown (safer against double payment).
-export type AcompteRecoupmentRule = "asap" | "percent" | "progress_threshold";
+//   'progress'          — recover the deposit in proportion to progress:
+//                         cumulative recovery = deposit × (gross cumulative
+//                         works ÷ contract total), as French contractors
+//                         amortise it on their situations. Degrades to 'asap'
+//                         when the contract total is unknown.
+export type AcompteRecoupmentRule = "asap" | "percent" | "progress_threshold" | "progress";
 
 export interface CertificatDeductionInput {
   totalWorksHt: number;
@@ -281,6 +286,16 @@ export interface CertificatDeductionResult {
   netToPayTtc: number;
 }
 
+/**
+ * Progress used for proportional deposit recovery, as a percentage rounded to
+ * 2 decimals — the figure contractors print on their situations ("43,10 %")
+ * and apply to the deposit. Clamped to 0–100.
+ */
+export function acompteProgressPercent(grossCumulativeHt: number, contractTotalHt: number): number {
+  if (!(contractTotalHt > 0)) return 0;
+  return Math.min(100, Math.max(0, Math.round((grossCumulativeHt / contractTotalHt) * 10000) / 100));
+}
+
 export function computeCertificatDeductions(input: CertificatDeductionInput): CertificatDeductionResult {
   const tvaRate = input.tvaRate ?? DEFAULT_TVA_RATE;
   const grossCumulativeHt = roundCurrency(input.totalWorksHt + input.pvMvAdjustment);
@@ -316,7 +331,7 @@ export function computeCertificatDeductions(input: CertificatDeductionInput): Ce
 
   let rule: AcompteRecoupmentRule = input.acompteRecoupmentRule ?? "asap";
   const contractTotal = input.contractTotalHt ?? null;
-  if (rule === "progress_threshold" && (contractTotal == null || contractTotal <= 0)) {
+  if ((rule === "progress_threshold" || rule === "progress") && (contractTotal == null || contractTotal <= 0)) {
     // Unknown contract total: degrade to asap — recouping sooner can never
     // double-pay, deferring indefinitely can.
     rule = "asap";
@@ -334,6 +349,8 @@ export function computeCertificatDeductions(input: CertificatDeductionInput): Ce
     const threshold = Math.max(0, input.acompteRecoupmentThresholdPercent ?? 0);
     const progressPct = (grossCumulativeHt / (contractTotal as number)) * 100;
     cumulativeTarget = progressPct >= threshold ? paidAcompte : priorRecouped;
+  } else if (rule === "progress") {
+    cumulativeTarget = roundCurrency(paidAcompte * acompteProgressPercent(grossCumulativeHt, contractTotal as number) / 100);
   } else {
     cumulativeTarget = paidAcompte;
   }

@@ -10,6 +10,7 @@ import {
   computeCertificatDeductions,
   computeEffectiveTvaRatePercent,
   checkInvoiceSetTvaCompatibility,
+  acompteProgressPercent,
 } from "../financial-utils";
 
 describe("checkInvoiceSetTvaCompatibility", () => {
@@ -405,6 +406,42 @@ describe("computeCertificatDeductions", () => {
         contractTotalHt: 100000,
       });
       expect(after.cumulativeAcompteRecoupment).toBe(30000);
+    });
+
+    it("progress rule recovers the deposit in proportion to works, at the 2-decimal % contractors print", () => {
+      // Real case: 27 300 of 63 340 done = 43,10 %; deposit paid 18 051,90 HT
+      // → contractor's situation deducts 7 780,37 HT.
+      expect(acompteProgressPercent(27300, 63340)).toBe(43.1);
+      const first = computeCertificatDeductions({
+        ...base,
+        totalWorksHt: 27300,
+        paidAcompteAmount: 18051.9,
+        acompteRecoupmentRule: "progress",
+        contractTotalHt: 63340,
+      });
+      expect(first.periodAcompteRecoupment).toBe(7780.37);
+      // Next period: cumulative follows progress, only the delta is deducted.
+      const second = computeCertificatDeductions({
+        ...base,
+        totalWorksHt: 63340,
+        paidAcompteAmount: 18051.9,
+        priorCumulativeAcompteRecoupment: 7780.37,
+        acompteRecoupmentRule: "progress",
+        contractTotalHt: 63340,
+      });
+      expect(second.cumulativeAcompteRecoupment).toBe(18051.9);
+      expect(second.periodAcompteRecoupment).toBe(10271.53);
+    });
+
+    it("progress rule degrades to asap when the contract total is unknown", () => {
+      const r = computeCertificatDeductions({
+        ...base,
+        totalWorksHt: 1000,
+        paidAcompteAmount: 300,
+        acompteRecoupmentRule: "progress",
+        contractTotalHt: null,
+      });
+      expect(r.cumulativeAcompteRecoupment).toBe(300);
     });
 
     it("threshold rule degrades to asap when the contract total is unknown", () => {

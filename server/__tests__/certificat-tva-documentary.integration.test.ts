@@ -282,6 +282,14 @@ describe("documentary TVA rate through the certificat routes", () => {
           rateSource: "marche",
           baseHt: "4600.00",
         },
+        acompteRecovery: {
+          rule: "asap",
+          ruleSource: "marche",
+          paidAcompteHt: "0.00",
+          contractTotalHt: "10000.00",
+          contractTotalSource: "marche",
+          progressPercent: null,
+        },
       });
       expect(preview.deductions).toMatchObject({
         retenueGarantie: "230.00",
