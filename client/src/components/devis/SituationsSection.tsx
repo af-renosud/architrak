@@ -13,9 +13,11 @@ import { useQuery, useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
-import type { Situation } from "@shared/schema";
-import { Check, ChevronDown, ChevronUp, FileText, Layers3, Loader2, AlertTriangle, Upload } from "lucide-react";
+import { apiRequest, projectScopedKey, queryClient } from "@/lib/queryClient";
+import { Link } from "wouter";
+import type { Devis, Invoice, Situation } from "@shared/schema";
+import type { DevisMoneyCoverage } from "@shared/devis-money-coverage";
+import { ArrowRight, BadgeCheck, Check, ChevronDown, ChevronUp, FileText, Layers3, Link2, Loader2, AlertTriangle, Upload } from "lucide-react";
 import { Amount } from "@/components/ui/amount";
 import { PdfPopoutViewer } from "./PdfPopoutViewer";
 import {
@@ -436,13 +438,170 @@ function SituationUploadButton({ devisId, isArchived }: { devisId: number; isArc
   );
 }
 
-function SituationCard({ situation: s, devisId, isArchived, isOpen, onToggle, onViewPdf }: {
+/** What the situation card needs to offer the step after confirmation. */
+export interface SituationPaymentContext {
+  devis: Devis;
+  projectId: string;
+  invoices: Invoice[];
+  certifiedInvoices: DevisMoneyCoverage["invoices"];
+  onCreateCertificat?: () => void;
+  onOpenInvoiceUpload: () => void;
+}
+
+/**
+ * The step after a confirmed situation. The architect decides whether the
+ * contractor's situation is their invoice, or links the separate invoice
+ * that follows; then the certificate is created from it.
+ */
+function SituationPaymentStep({ situation: s, allSituations, payment, isArchived }: {
+  situation: Situation;
+  allSituations: Situation[];
+  payment: SituationPaymentContext;
+  isArchived: boolean;
+}) {
+  const { toast } = useToast();
+  const [chosenInvoiceId, setChosenInvoiceId] = useState<string>("");
+  const { devis, projectId } = payment;
+  const refresh = () => {
+    queryClient.invalidateQueries({ queryKey: ["/api/devis", devis.id, "situations"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/devis", devis.id, "invoices"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/devis", String(devis.id), "certificat-coverage"] });
+    for (const segment of ["invoices", "fees", "financial-summary", "devis"]) {
+      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, segment) });
+    }
+  };
+  const action = useMutation({
+    mutationFn: async (req: { path: string; body: Record<string, number> }) => {
+      const res = await apiRequest("POST", `/api/situations/${s.id}/${req.path}`, req.body);
+      return res.json();
+    },
+    onSuccess: refresh,
+    onError: (err) => {
+      refresh();
+      toast({ title: "Couldn't update the situation", description: err instanceof Error ? err.message : "Please try again.", variant: "destructive" });
+    },
+  });
+
+  const invoice = s.invoiceId != null ? payment.invoices.find((i) => i.id === s.invoiceId) : undefined;
+  const certificate = invoice ? payment.certifiedInvoices.find((c) => c.invoiceId === invoice.id) : undefined;
+  const linkedElsewhere = new Set(allSituations.filter((o) => o.id !== s.id && o.invoiceId != null).map((o) => o.invoiceId));
+  const certified = new Set(payment.certifiedInvoices.map((c) => c.invoiceId));
+  const candidates = payment.invoices.filter((i) =>
+    i.id !== devis.acompteInvoiceId && !linkedElsewhere.has(i.id) && !certified.has(i.id)
+    && i.status !== "void" && i.status !== "rejected");
+  const netHt = parseFloat(s.netHt);
+  const busy = action.isPending;
+  const certificatsHref = `/projets/${projectId}?tab=certificats`;
+  const invoiceHref = (id: number) => `/projets/${projectId}?tab=factures&invoice=${id}`;
+
+  const shell = "border-t border-[#e5e8eb] bg-[#f4f7fa] px-5 py-3.5";
+  const undo = (
+    <button type="button" className="text-[11px] text-[#5d6b78] underline underline-offset-2 hover:text-[#0B2545] disabled:opacity-50"
+      onClick={() => action.mutate({ path: "unlink-invoice", body: {} })} disabled={busy || isArchived}
+      data-testid={`button-situation-unlink-invoice-${s.id}`}>
+      Undo
+    </button>
+  );
+
+  if (certificate) {
+    return <div className={`${shell} flex flex-wrap items-center justify-between gap-2`} data-testid={`step-situation-certified-${s.id}`}>
+      <span className="flex items-center gap-2 text-[12px] text-[#2f5d46]">
+        <BadgeCheck size={15} />
+        {certificate.issued
+          ? <>Certified in <b>{certificate.certificateRef ?? "a certificate"}</b>. Payment is authorised.</>
+          : <>Certificate <b>{certificate.certificateRef ?? "draft"}</b> is prepared; issue and send it to authorise payment.</>}
+      </span>
+      <Link href={certificatsHref} className="inline-flex items-center gap-1 text-[12px] font-medium text-[#0B2545] hover:underline" data-testid={`link-situation-certificate-${s.id}`}>
+        Open certificates <ArrowRight size={13} />
+      </Link>
+    </div>;
+  }
+
+  if (s.invoiceId != null) {
+    const approved = invoice?.status === "approved";
+    const amountDiffers = invoice != null && Math.abs(parseFloat(invoice.amountHt) - netHt) > 0.005;
+    return <div className={shell} data-testid={`step-situation-invoiced-${s.id}`}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 text-[12px]">
+          <p className="font-semibold text-[#0B2545]">Next step: certificate</p>
+          <p className="mt-0.5 text-[#5d6b78]">
+            {invoice
+              ? <>Billed by invoice <Link href={invoiceHref(invoice.id)} className="font-medium underline underline-offset-2">{invoice.invoiceNumber}</Link> · <Amount value={parseFloat(invoice.amountHt)} denomination="HT" /></>
+              : "Billed by an invoice on this devis"}
+            {!approved && invoice && <> · <span className="font-semibold text-amber-700">approve the invoice first</span></>}
+            {" "}· {undo}
+          </p>
+          {amountDiffers && <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-amber-700" data-testid={`text-situation-invoice-differs-${s.id}`}>
+            <AlertTriangle size={12} />The invoice HT differs from this situation's net (<Amount value={netHt} denomination="HT" />). The certificate uses the situation's figure.
+          </p>}
+        </div>
+        {approved ? (
+          payment.onCreateCertificat && <button type="button" className={moneyPrimaryButton} onClick={payment.onCreateCertificat}
+            disabled={isArchived} data-testid={`button-situation-create-certificate-${s.id}`}>
+            Create certificate <ArrowRight size={14} />
+          </button>
+        ) : invoice && (
+          <Link href={invoiceHref(invoice.id)} className={moneySecondaryButton} data-testid={`link-situation-approve-invoice-${s.id}`}>
+            Review invoice <ArrowRight size={14} />
+          </Link>
+        )}
+      </div>
+    </div>;
+  }
+
+  return <div className={shell} data-testid={`step-situation-choose-invoice-${s.id}`}>
+    <p className="text-[12px] font-semibold text-[#0B2545]">Next step: get the contractor paid</p>
+    <p className="mt-0.5 text-[11px] text-[#5d6b78]">Choose how this contractor bills this period.</p>
+    <div className="mt-2.5 grid gap-2.5 md:grid-cols-2">
+      <div className="rounded-lg border border-[#d6dce1] bg-white p-3">
+        <p className="text-[12px] font-medium">The situation is the invoice</p>
+        <p className="mt-0.5 text-[11px] text-[#5d6b78]">Use this situation as the contractor's invoice: <Amount value={netHt} denomination="HT" /> this period.</p>
+        <button type="button" className={`${moneyPrimaryButton} mt-2.5 w-full`}
+          onClick={() => action.mutate({ path: "record-as-invoice", body: {} })}
+          disabled={busy || isArchived || !(netHt > 0)} data-testid={`button-situation-record-invoice-${s.id}`}>
+          {busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}Use as invoice
+        </button>
+      </div>
+      <div className="rounded-lg border border-[#d6dce1] bg-white p-3">
+        <p className="text-[12px] font-medium">A separate invoice follows</p>
+        {candidates.length > 0 ? <>
+          <p className="mt-0.5 text-[11px] text-[#5d6b78]">Pick the contractor's invoice for this situation.</p>
+          <div className="mt-2.5 flex gap-2">
+            <select className="h-9 min-w-0 flex-1 rounded-lg border border-[#d6dce1] bg-white px-2 text-[12px]"
+              value={chosenInvoiceId} onChange={(e) => setChosenInvoiceId(e.target.value)} disabled={busy || isArchived}
+              data-testid={`select-situation-invoice-${s.id}`}>
+              <option value="">Choose an invoice…</option>
+              {candidates.map((i) => <option key={i.id} value={String(i.id)}>
+                {i.invoiceNumber} · {parseFloat(i.amountHt).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} € HT
+              </option>)}
+            </select>
+            <button type="button" className={moneySecondaryButton} disabled={busy || isArchived || !chosenInvoiceId}
+              onClick={() => action.mutate({ path: "link-invoice", body: { invoiceId: Number(chosenInvoiceId) } })}
+              data-testid={`button-situation-link-invoice-${s.id}`}>
+              <Link2 size={14} />Link
+            </button>
+          </div>
+        </> : <>
+          <p className="mt-0.5 text-[11px] text-[#5d6b78]">When the contractor's invoice arrives, upload it here, then link it to this situation.</p>
+          <button type="button" className={`${moneySecondaryButton} mt-2.5 w-full`} onClick={payment.onOpenInvoiceUpload}
+            disabled={isArchived} data-testid={`button-situation-upload-invoice-${s.id}`}>
+            <Upload size={14} />Upload invoice
+          </button>
+        </>}
+      </div>
+    </div>
+  </div>;
+}
+
+function SituationCard({ situation: s, devisId, isArchived, isOpen, onToggle, onViewPdf, allSituations, payment }: {
   situation: Situation;
   devisId: number;
   isArchived: boolean;
   isOpen: boolean;
   onToggle: () => void;
   onViewPdf: () => void;
+  allSituations: Situation[];
+  payment?: SituationPaymentContext;
 }) {
   const isDraft = s.status === "draft";
   // Same cache entry as the review panel, so the open draft costs no extra request.
@@ -529,6 +688,9 @@ function SituationCard({ situation: s, devisId, isArchived, isOpen, onToggle, on
           <SituationReviewPanel situationId={s.id} devisId={devisId} isArchived={isArchived} />
         </div>
       )}
+      {!isDraft && payment && (
+        <SituationPaymentStep situation={s} allSituations={allSituations} payment={payment} isArchived={isArchived} />
+      )}
       {!isOpen && s.sourceStorageKey && (
         <div className={moneyCardFooter}>
           <span>Contractor's situation PDF attached</span>
@@ -541,7 +703,12 @@ function SituationCard({ situation: s, devisId, isArchived, isOpen, onToggle, on
   );
 }
 
-export function SituationsSection({ devisId, isArchived }: { devisId: number; isArchived: boolean }) {
+export function SituationsSection({ devisId, isArchived, payment }: {
+  devisId: number;
+  isArchived: boolean;
+  /** Enables the post-confirmation invoice and certificate step. */
+  payment?: SituationPaymentContext;
+}) {
   const { data: situations = [], isLoading } = useQuery<Situation[]>({
     queryKey: ["/api/devis", devisId, "situations"],
   });
@@ -577,6 +744,8 @@ export function SituationsSection({ devisId, isArchived }: { devisId: number; is
           isOpen={effectiveOpenId === s.id}
           onToggle={() => setOpenId(effectiveOpenId === s.id ? -1 : s.id)}
           onViewPdf={() => setPdfSituation(s)}
+          allSituations={situations}
+          payment={payment}
         />
       ))}
       {pdfSituation && (

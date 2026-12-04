@@ -103,3 +103,4 @@
 - [Quotation money section](quotation-money-section.md) — invoices/situations/avenants/avoirs live in the quotation "After signing"; Invoicing tab stays global, linked both ways.
 - [Clickable links in notes](clickable-note-links.md) — every read-only note/message display goes through LinkifiedText so pasted URLs open.
 - [Situation line matching](situation-line-matching.md) — 0 % lines are usually matching misses, not scrape misses; check ai_extracted_data first.
+- [Situation to certificate](situation-to-certificate.md) — architect chooses: situation IS the invoice, or link the separate invoice; then invoice-first certificate.

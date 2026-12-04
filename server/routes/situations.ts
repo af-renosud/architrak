@@ -14,6 +14,12 @@ import {
   getSituationReview,
   recomputeDraftSituation,
 } from "../services/situation-review.service";
+import {
+  SituationInvoiceError,
+  linkInvoiceToSituation,
+  recordSituationAsInvoice,
+  unlinkSituationInvoice,
+} from "../services/situation-invoice.service";
 
 const router = Router();
 const idParams = z.object({ id: z.coerce.number().int().positive() });
@@ -29,6 +35,8 @@ const situationIdParams = z.object({ situationId: z.coerce.number().int().positi
 // insertSituationSchema itself, so they can never appear here.)
 const sealedSituationFields = {
   status: true,
+  // Invoice linkage moves only through the record/link/unlink endpoints.
+  invoiceId: true,
   confirmedAt: true,
   aiExtractedData: true,
 } as const;
@@ -330,6 +338,51 @@ router.post(
       res.json(situation);
     } catch (err) {
       handleReviewError(err, res);
+    }
+  },
+);
+
+// The step after confirmation: tie the situation to the contractor's invoice,
+// so the invoice-first certificate flow can certify it.
+function handleInvoiceError(err: unknown, res: import("express").Response) {
+  if (err instanceof SituationInvoiceError) {
+    return res.status(err.status).json({ message: err.message });
+  }
+  throw err;
+}
+
+router.post(
+  "/api/situations/:id/record-as-invoice",
+  validateRequest({ params: idParams, body: z.object({}).strict() }),
+  async (req, res) => {
+    try {
+      res.json(await recordSituationAsInvoice(Number(req.params.id)));
+    } catch (err) {
+      handleInvoiceError(err, res);
+    }
+  },
+);
+
+router.post(
+  "/api/situations/:id/link-invoice",
+  validateRequest({ params: idParams, body: z.object({ invoiceId: z.coerce.number().int().positive() }).strict() }),
+  async (req, res) => {
+    try {
+      res.json(await linkInvoiceToSituation(Number(req.params.id), req.body.invoiceId));
+    } catch (err) {
+      handleInvoiceError(err, res);
+    }
+  },
+);
+
+router.post(
+  "/api/situations/:id/unlink-invoice",
+  validateRequest({ params: idParams, body: z.object({}).strict() }),
+  async (req, res) => {
+    try {
+      res.json(await unlinkSituationInvoice(Number(req.params.id)));
+    } catch (err) {
+      handleInvoiceError(err, res);
     }
   },
 );

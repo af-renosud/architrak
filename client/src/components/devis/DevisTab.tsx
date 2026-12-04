@@ -6819,7 +6819,7 @@ function DevisDetailInline({ devis, projectId, contractors, lots, isArchived = f
         isError={isFinancialSummaryError} isFetching={isFinancialSummaryFetching} onRetry={() => void refetchFinancialSummary()}
         onCreateCertificat={onCreateCertificat}>
         <DevisMoneySection devis={devis} projectId={projectId} invoices={invoices} avenants={avenants} isArchived={isArchived}
-          onOpenInvoiceUpload={onOpenInvoiceUpload} onOpenAvenantDialog={onOpenAvenantDialog} />
+          onOpenInvoiceUpload={onOpenInvoiceUpload} onOpenAvenantDialog={onOpenAvenantDialog} onCreateCertificat={onCreateCertificat} />
       </DevisAfterSigning>
       </DevisWorkflow>
 
