@@ -100,3 +100,4 @@
 - [Gemini extraction behaviour](gemini-call-timeout-classification.md) — no responseSchema on main extraction; signal-only cancel; ARCHI-OUVRO key; 3.5 Flash chosen by benchmark.
 - [Project stage tabs](project-stage-tabs.md) — 5 stage tabs host old screens as sub-views keyed by historical ?tab= values; URL is source of truth; never break email links.
 - [Devis-scoped uploads & backstop inbox](devis-scoped-uploads.md) — upload inside the devis = link; Gmail inbox is a simple 4-kind, client-name-anchored backstop, manual filing only.
+- [Quotation money section](quotation-money-section.md) — invoices/situations/avenants/avoirs live in the quotation "After signing"; Invoicing tab stays global, linked both ways.

@@ -34,7 +34,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Receipt, FilePlus2, ListOrdered, Languages, ClipboardCheck } from "lucide-react";
+import { Receipt, FilePlus2, ListOrdered, Languages } from "lucide-react";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
@@ -62,7 +62,8 @@ import {
 import { z } from "zod";
 import { AdvisoriesList, AdvisoryBadge } from "@/components/advisories/AdvisoriesList";
 import { DevisTranslationSection } from "@/components/devis/DevisTranslationSection";
-import { SituationsSection, useSituationUpload } from "@/components/devis/SituationsSection";
+import { useSituationUpload } from "@/components/devis/SituationsSection";
+import { DevisMoneySection } from "@/components/devis/DevisMoneySection";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { PdfPopoutViewer } from "@/components/devis/PdfPopoutViewer";
 import { SignedPdfQuickLink } from "@/components/devis/SignedPdfQuickLink";
@@ -5685,40 +5686,24 @@ function DevisDetailTabs({
   devis,
   lineItems,
   translationLineItems,
-  avenants,
-  invoices,
   isArchived,
-  onOpenAvenantDialog,
-  onOpenInvoiceUpload,
   onAddLineItem,
   onUpdateLineItem,
 }: {
   devis: Devis;
   lineItems: DevisLineItem[] | undefined;
   translationLineItems: DevisLineItem[] | undefined;
-  avenants: Avenant[] | undefined;
-  invoices: Invoice[] | undefined;
   isArchived: boolean;
-  onOpenAvenantDialog: () => void;
-  onOpenInvoiceUpload: () => void;
   onAddLineItem: () => void;
   onUpdateLineItem: (id: number, data: Record<string, string>) => Promise<unknown>;
 }) {
   const isModeB = devis.invoicingMode === "mode_b";
   const lineCount = lineItems?.length ?? 0;
-  const avenantCount = avenants?.length ?? 0;
-  const invoiceCount = invoices?.length ?? 0;
 
   const { data: translation } = useQuery<{ status: string }>({
     queryKey: ["/api/devis", devis.id, "translation"],
   });
 
-  // Task #450 — situation count for the tab chip (mode_b only).
-  const { data: situationsForCount = [] } = useQuery<{ id: number }[]>({
-    queryKey: ["/api/devis", devis.id, "situations"],
-    enabled: isModeB,
-  });
-  const situationCount = situationsForCount.length;
   const translationStatus = translation?.status ?? "missing";
 
   // Fetch open checks once at this level so each LineItemWithCheck can render
@@ -5748,7 +5733,7 @@ function DevisDetailTabs({
     },
   });
 
-  const defaultTab = isModeB ? "lines" : "avenants";
+  const defaultTab = isModeB ? "lines" : "translation";
   const [activeTab, setActiveTab] = useState(defaultTab);
   const sectionVisible = useWorkflowSectionVisible("prepare");
   useEffect(() => {
@@ -5932,35 +5917,6 @@ function DevisDetailTabs({
           Translation
           <span className={`text-[9px] px-1.5 py-0.5 rounded ${translationStatus === "finalised" ? "bg-emerald-600 text-white" : "bg-amber-400 text-amber-950"}`} data-testid={`chip-translation-status-${devis.id}`}>{translationStatus === "finalised" ? "FINALISED" : "OPEN"}</span>
         </TabsTrigger>
-        <TabsTrigger
-          value="avenants"
-          className="gap-2 px-3 py-2.5 text-[11px] font-bold uppercase tracking-widest text-muted-foreground data-[state=active]:text-[#0B2545] data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:border-b-2 data-[state=active]:border-[#0B2545] rounded-none"
-          data-testid={`tab-avenants-${devis.id}`}
-        >
-          <FilePlus2 size={13} />
-          Avenants
-          <span className="text-[9px] px-1.5 py-0.5 rounded bg-neutral-200 text-neutral-700">{avenantCount}</span>
-        </TabsTrigger>
-        {isModeB && (
-          <TabsTrigger
-            value="situations"
-            className="gap-2 px-3 py-2.5 text-[11px] font-bold uppercase tracking-widest text-muted-foreground data-[state=active]:text-[#0B2545] data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:border-b-2 data-[state=active]:border-[#0B2545] rounded-none"
-            data-testid={`tab-situations-${devis.id}`}
-          >
-            <ClipboardCheck size={13} />
-            Situations
-            <span className="text-[9px] px-1.5 py-0.5 rounded bg-neutral-200 text-neutral-700">{situationCount}</span>
-          </TabsTrigger>
-        )}
-        <TabsTrigger
-          value="invoices"
-          className="gap-2 px-3 py-2.5 text-[11px] font-bold uppercase tracking-widest text-muted-foreground data-[state=active]:text-[#0B2545] data-[state=active]:bg-transparent data-[state=active]:shadow-none data-[state=active]:border-b-2 data-[state=active]:border-[#0B2545] rounded-none"
-          data-testid={`tab-invoices-${devis.id}`}
-        >
-          <Receipt size={13} />
-          Invoices
-          <span className="text-[9px] px-1.5 py-0.5 rounded bg-neutral-200 text-neutral-700">{invoiceCount}</span>
-        </TabsTrigger>
       </TabsList>
 
       {isModeB && (
@@ -6029,78 +5985,6 @@ function DevisDetailTabs({
         />
       </PreservedTabsContent>
 
-      <PreservedTabsContent activeTab={activeTab} value="avenants" className="p-4 mt-0">
-        <div className="flex items-center justify-between mb-2">
-          <h4 className="text-[12px] font-black uppercase tracking-tight text-foreground">
-            Avenants ({avenantCount})
-          </h4>
-          <Button variant="outline" size="sm" onClick={onOpenAvenantDialog} disabled={isArchived} data-testid={`button-add-avenant-${devis.id}`}>
-            <Plus size={12} />
-            <span className="text-[8px] font-bold uppercase tracking-widest">Avenant</span>
-          </Button>
-        </div>
-        {avenants && avenants.length > 0 ? (
-          <div className="space-y-2">
-            {avenants.map((a) => (
-              <div key={a.id} className="flex items-center justify-between p-2 rounded-xl border border-[rgba(0,0,0,0.06)] bg-white/30" data-testid={`row-avenant-${a.id}`}>
-                <div className="flex items-center gap-2">
-                  {a.type === "pv" ? <ArrowUpRight size={12} className="text-emerald-600" /> : <ArrowDownRight size={12} className="text-rose-500" />}
-                  <span className="text-[11px]">{a.descriptionFr}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className={`text-[12px] font-semibold ${a.type === "pv" ? "text-emerald-600" : "text-rose-500"}`}>
-                    {a.type === "pv" ? "+" : "-"}<Amount value={parseFloat(a.amountHt)} denomination="HT" />
-                  </span>
-                  <StatusBadge status={a.status} />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-[11px] text-muted-foreground text-center py-2">No avenants.</p>
-        )}
-      </PreservedTabsContent>
-
-      {isModeB && (
-        <PreservedTabsContent activeTab={activeTab} value="situations" className="p-4 mt-0">
-          <div className="flex items-center justify-between mb-2">
-            <h4 className="text-[12px] font-black uppercase tracking-tight text-foreground">
-              Situations de travaux ({situationCount})
-            </h4>
-          </div>
-          <SituationsSection devisId={devis.id} isArchived={isArchived} />
-        </PreservedTabsContent>
-      )}
-
-      <PreservedTabsContent activeTab={activeTab} value="invoices" className="p-4 mt-0">
-        <div className="flex items-center justify-between mb-2">
-          <h4 className="text-[12px] font-black uppercase tracking-tight text-foreground">
-            Invoices ({invoiceCount})
-          </h4>
-          <Button variant="outline" size="sm" onClick={onOpenInvoiceUpload} disabled={isArchived} data-testid={`button-upload-invoice-${devis.id}`}>
-            <Upload size={12} />
-            <span className="text-[8px] font-bold uppercase tracking-widest">Upload Invoice</span>
-          </Button>
-        </div>
-        {invoices && invoices.length > 0 ? (
-          <div className="space-y-2">
-            {invoices.map((inv) => (
-              <div key={inv.id} className="flex items-center justify-between p-2 rounded-xl border border-[rgba(0,0,0,0.06)] bg-white/30" data-testid={`row-invoice-${inv.id}`}>
-                <div className="flex items-center gap-2">
-                  <FileText size={12} className="text-muted-foreground" />
-                  <span className="text-[11px]">Invoice #{inv.invoiceNumber}</span>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[12px] font-semibold text-foreground"><Amount value={parseFloat(inv.amountHt)} denomination="HT" /></span>
-                  <StatusBadge status={inv.status} />
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <p className="text-[11px] text-muted-foreground text-center py-2">No invoices.</p>
-        )}
-      </PreservedTabsContent>
 
       {showLineToggle && workingLine && (
         <div data-scroll-navigation-obstacle="" className="fixed bottom-6 right-6 z-50">
@@ -6902,11 +6786,7 @@ function DevisDetailInline({ devis, projectId, contractors, lots, isArchived = f
         devis={devis}
         lineItems={lineItems}
         translationLineItems={translationLineItems}
-        avenants={avenants}
-        invoices={invoices}
         isArchived={isArchived}
-        onOpenAvenantDialog={onOpenAvenantDialog}
-        onOpenInvoiceUpload={onOpenInvoiceUpload}
         onAddLineItem={() => {
           lineItemForm.reset({ devisId: devis.id, lineNumber: (lineItems?.length ?? 0) + 1, description: "", quantity: "1", unit: "u", unitPriceHt: "0.00", totalHt: "0.00", percentComplete: "0" });
           setLineItemDialogOpen(true);
@@ -6936,7 +6816,10 @@ function DevisDetailInline({ devis, projectId, contractors, lots, isArchived = f
       <DevisAfterSigning devis={devis} projectId={projectId} isArchived={isArchived} financial={financial}
         progress={progress} invoiceCount={invoices?.length ?? 0} avenantCount={avenants?.length ?? 0}
         isError={isFinancialSummaryError} isFetching={isFinancialSummaryFetching} onRetry={() => void refetchFinancialSummary()}
-        onCreateCertificat={onCreateCertificat} />
+        onCreateCertificat={onCreateCertificat}>
+        <DevisMoneySection devis={devis} projectId={projectId} invoices={invoices} avenants={avenants} isArchived={isArchived}
+          onOpenInvoiceUpload={onOpenInvoiceUpload} onOpenAvenantDialog={onOpenAvenantDialog} />
+      </DevisAfterSigning>
       </DevisWorkflow>
 
       <Dialog open={voidDialogOpen} onOpenChange={setVoidDialogOpen}>

@@ -823,7 +823,13 @@ export function FacturesTab({ projectId, contractors, isArchived = false, onGoTo
                           {contractorMap.get(inv.contractorId) ?? `Contractor #${inv.contractorId}`}
                         </p>
                         <span className="text-[10px] text-muted-foreground">
-                          {dv ? dv.devisCode : `Devis #${inv.devisId}`}
+                          <Link href={`/projets/${projectId}?tab=devis&devis=${inv.devisId}&group=after`}
+                            onClick={(event) => event.stopPropagation()}
+                            className="underline underline-offset-2 hover:text-foreground"
+                            title="Open in quotation"
+                            data-testid={`link-facture-open-quotation-${inv.id}`}>
+                            {dv ? dv.devisCode : `Devis #${inv.devisId}`}
+                          </Link>
                           {inv.dateIssued && ` · ${new Date(inv.dateIssued).toLocaleDateString("fr-FR")}`}
                         </span>
                       </div>

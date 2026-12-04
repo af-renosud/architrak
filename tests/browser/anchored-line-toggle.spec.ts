@@ -253,12 +253,9 @@ test.describe("Anchored working-line toggle (task #363)", () => {
       await expect(page.locator(`#line-anchor-lines-${D}-19`)).toBeInViewport();
       await expect(pill).toHaveText(/Line 19 — View translation/i);
 
-      // -------- 4. Pill hidden on Avenants and Invoices tabs --------
-      await page.getByTestId(`tab-avenants-${D}`).click();
-      await expect(pill).toHaveCount(0);
-
-      await page.getByTestId(`tab-invoices-${D}`).click();
-      await expect(pill).toHaveCount(0);
+      // -------- 4. Avenants and invoices now live under "After signing" --------
+      await expect(page.getByTestId(`tab-avenants-${D}`)).toHaveCount(0);
+      await expect(page.getByTestId(`tab-invoices-${D}`)).toHaveCount(0);
 
       // Back on Line Items the working line is remembered and the pill returns.
       await page.getByTestId(`tab-lines-${D}`).click();

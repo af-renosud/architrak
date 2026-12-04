@@ -38,6 +38,7 @@ import {
 import { PvReceptionRequiredError, isPvReceptionApproved } from "../services/pv-reception.service";
 import { getDocumentBuffer } from "../storage/object-storage";
 import { reconcilePayments } from "../services/certificat-payments.service";
+import { getDevisMoneyCoverage } from "../services/devis-money-coverage.service";
 import { db } from "../db";
 import {
   certificats as certificatsTable,
@@ -2482,6 +2483,15 @@ router.get(
       .innerJoin(certificatsTable, eq(certificatSources.certificatId, certificatsTable.id))
       .where(eq(certificatsTable.projectId, projectId));
     res.json(rows.filter((r) => r.invoiceId != null && r.certStatus !== "superseded"));
+  },
+);
+
+// Per-quotation certificate coverage for the quotation's money section.
+router.get(
+  "/api/devis/:id/certificat-coverage",
+  validateRequest({ params: idParams }),
+  async (req, res) => {
+    res.json(await getDevisMoneyCoverage(Number(req.params.id)));
   },
 );
 
