@@ -518,7 +518,7 @@ function SituationCard({ situation: s, devisId, isArchived, isOpen, onToggle, on
             {s.sourceStorageKey && (
               <button
                 type="button"
-                className={moneySecondaryButton}
+                className={moneyPrimaryButton}
                 onClick={onViewPdf}
                 data-testid={`button-view-situation-pdf-${s.id}`}
               >
