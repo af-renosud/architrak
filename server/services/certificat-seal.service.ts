@@ -10,6 +10,7 @@ import {
   type TvaRateSource,
 } from "./certificat-deductions.service";
 import { enqueueDriveUpload } from "./drive/upload-queue.service";
+import { settleCertifiedDeposits } from "./acompte.service";
 import type { Certificat, InsertCertificatSource } from "@shared/schema";
 import {
   deriveCertificatFromInvoices,
@@ -712,6 +713,11 @@ export async function sealCertificat(certificatId: number): Promise<{
           seedDevisCode: rendered.driveSeed.seedDevisCode,
         });
       }
+      // Issued = payable (owner policy): a deposit certified here is now
+      // settled. Post-commit and idempotent; later deduction runs re-apply it.
+      await settleCertifiedDeposits(sealed.projectId).catch((error: unknown) => {
+        console.error("[CertificatSeal] deposit settlement deferred", error instanceof Error ? error.message : String(error));
+      });
       return { certificat: sealed, pdfStorageKey: rendered.storageKey, alreadySealed: false };
     }
 

@@ -41,11 +41,9 @@ describe("verified quotation actions", () => {
   it.each(["ready", "sent"])("requires delivery evidence despite certificate status %s", status => {
     expect(derive([cert({ status })]).actions[0].code).toBe("send_certificate");
   });
-  it("shows the exact remaining balance and waits for the client after delivery", () => {
+  it("a delivered certificate is treated as payable and is not chased", () => {
     const result = derive([cert({ status: "sent" }, { delivered: true, payments: [payment("20.00")] })]);
-    expect(result.actionable).toBe(false);
-    expect(result.actions[0]).toMatchObject({ code: "await_payment", actor: "client", tone: "waiting", outstandingTtc: "100.00" });
-    expect(result.actions[0].why).not.toMatch(/overdue/);
+    expect(result.actions).toEqual([]);
   });
   it("pending evidence replaces payment waiting and prevents a new demand", () => {
     const result = derive([cert({ status: "ready" }, { pendingEvidence: true })]);
@@ -54,22 +52,19 @@ describe("verified quotation actions", () => {
   it("fully paid suppresses even pending evidence without a second payment prompt", () => {
     expect(derive([cert({ status: "sent" }, { delivered: true, pendingEvidence: true, payments: [payment("120.00")] })]).actions).toEqual([]);
   });
-  it("legacy status-only paid is unknown, not another payment request", () => {
-    const result = derive([cert({ status: "paid" })]);
-    expect(result.actionable).toBe(false);
-    expect(result.actions[0]).toMatchObject({ code: "legacy_paid", tone: "unknown" });
+  it("status-only paid is never another payment request", () => {
+    expect(derive([cert({ status: "paid" })]).actions).toEqual([]);
   });
   it("only a failed delivery without a later success is red", () => {
     expect(derive([cert({ status: "ready" }, { failedDelivery: true })]).actions[0].tone).toBe("blocked");
-    expect(derive([cert({ status: "sent" }, { failedDelivery: true, delivered: true })]).actions[0].tone).toBe("waiting");
+    expect(derive([cert({ status: "sent" }, { failedDelivery: true, delivered: true })]).actions).toEqual([]);
   });
   it("an in-flight delivery is waiting, not a second send prompt", () => {
     expect(derive([cert({ status: "ready" }, { pendingDelivery: true, failedDelivery: true })]).actions[0])
       .toMatchObject({ code: "delivery_pending", actor: "system", tone: "waiting" });
   });
   it("a deposit already recorded as paid never becomes a new payment demand", () => {
-    expect(derive([cert({ status: "ready" })], { devis: { ...devis, acompteState: "paid" } }).actions[0])
-      .toMatchObject({ code: "legacy_paid", tone: "unknown" });
+    expect(derive([cert({ status: "ready" })], { devis: { ...devis, acompteState: "paid" } }).actions).toEqual([]);
   });
   it.each(["NaN", "", "-10", "120bad"])("invalid amount %s is not reported as zero or payable", netToPayTtc => {
     expect(derive([cert({ netToPayTtc })]).actions[0]).toMatchObject({ code: "payment_unknown", tone: "unknown" });

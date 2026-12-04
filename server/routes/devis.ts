@@ -1120,10 +1120,9 @@ router.patch(
     delete patchBody.closureContractorId;
     delete patchBody.closureReceptionDate;
     // When the architect flips `acompteRequired` from false → true on
-    // a row whose state was 'none', auto-arm the gate by transitioning
-    // to 'pending'. Without this, the gate would silently stay
-    // disarmed (evaluateAcompteGate only blocks on pending|invoiced)
-    // and lifecycle routes would refuse the first transition.
+    // a row whose state was 'none', move it to 'pending'. Otherwise it
+    // would stay in 'none', which the deposit reminder ignores, and
+    // lifecycle routes would refuse the first transition.
     if (
       patchBody.acompteRequired === true &&
       before.acompteRequired !== true &&

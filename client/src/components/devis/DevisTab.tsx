@@ -2252,9 +2252,6 @@ function EditDevisRefsDialog({ devis, projectId, contractors, onClose }: EditDev
   const [acomptePercent, setAcomptePercent] = useState<string>(devis.acomptePercent ?? "");
   const [acompteAmountHt, setAcompteAmountHt] = useState<string>(devis.acompteAmountHt ?? "");
   const extractedDeposit = unappliedExtractedDeposit(devis);
-  const [allowProgressBeforeAcompte, setAllowProgressBeforeAcompte] = useState<boolean>(
-    devis.allowProgressBeforeAcompte === true,
-  );
 
   const mutation = useMutation({
     mutationFn: async (payload: Record<string, unknown>) => {
@@ -2375,9 +2372,6 @@ function EditDevisRefsDialog({ devis, projectId, contractors, onClose }: EditDev
         }
         payload.acompteAmountHt = a.toFixed(2);
       }
-    }
-    if (allowProgressBeforeAcompte !== (devis.allowProgressBeforeAcompte === true)) {
-      payload.allowProgressBeforeAcompte = allowProgressBeforeAcompte;
     }
     if (Object.keys(payload).length === 0) {
       onClose();
@@ -2531,22 +2525,10 @@ function EditDevisRefsDialog({ devis, projectId, contractors, onClose }: EditDev
                     />
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    id={`acompte-override-${devis.id}`}
-                    checked={allowProgressBeforeAcompte}
-                    onChange={(e) => setAllowProgressBeforeAcompte(e.target.checked)}
-                    data-testid="checkbox-edit-devis-acompte-override"
-                  />
-                  <label htmlFor={`acompte-override-${devis.id}`} className="text-[11px] text-foreground">
-                    Autoriser la facturation avant acompte (override gate)
-                  </label>
-                </div>
                 <p className="text-[10px] text-muted-foreground">
                   Statut acompte : <strong>{devis.acompteState ?? "none"}</strong>.
-                  Le déblocage se fait via la date de paiement de la facture d'acompte liée,
-                  ou par rapprochement/confirmation auditable sans facture.
+                  The deposit never blocks invoices or situations. Once certified in an issued
+                  certificate, it is deducted from later certificates; no payment confirmation is needed.
                 </p>
               </>
             )}

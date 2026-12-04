@@ -88,7 +88,8 @@ const token = {
   createdByUserId: 1,
   createdAt: new Date("2026-09-05T09:00:00.000Z"),
   lastUsedAt: null,
-  expiresAt: new Date("2026-12-04T09:00:00.000Z"),
+  // Relative so the fixture link never expires as the calendar moves on.
+  expiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000),
   revokedAt: null,
 };
 

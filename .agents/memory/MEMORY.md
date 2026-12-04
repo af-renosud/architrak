@@ -82,7 +82,7 @@
 - [Workflow blocker guidance](workflow-blocker-guidance.md) — blocked actions explain prerequisites and link to their resolution; never bypass safeguards or auto-submit.
 - [Architect-selected replacements](architect-quotation-replacement.md) — architect chooses old/new quotations and records context; no AI or same-reference requirement.
 - [Honoraires archive semantics](honoraires-archive-semantics.md) — reversible visibility only; retain financial totals and audit history, resurface unresolved work.
-- [Issued, not paid](certificate-issued-not-paid.md) — certificate summaries report issued authorisations; contractor receipt confirmation is optional, never presumed.
+- [Issued, not paid](certificate-issued-not-paid.md) — issued certificates are payable; deposits never block filing and are deducted once certified; payment confirmation optional, chase by exception.
 - [Inline quotation context](inline-quotation-context.md) — context text/images stay editable beneath translated items; preserve autosave and approval safeguards.
 - [Grounded quotation context](grounded-quotation-context.md) — Gemini explanations add exact-product knowledge, preserve existing context, and remain part of ordinary quotation review.
 - [Jobs jotter](jobs-jotter.md) — database-persisted personal notes; closing never deletes, and concurrent edits must not silently overwrite.

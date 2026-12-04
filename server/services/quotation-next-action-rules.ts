@@ -56,14 +56,8 @@ export function deriveQuotationNextActions(input: QuotationActionEvidence): Quot
     }
     const state = computeCertificatPaymentState(Number(c.netToPayTtc), payments.map(p => Number(p.amount)));
     if (state.fullyPaid) continue;
-    // Legacy status-only paid rows must never become a fresh demand for payment.
-    if (c.status === "paid" || (deposit && ["paid", "applied"].includes(d.acompteState))) {
-      add("legacy_paid", "Payment record needs reconciliation",
-        "The certificate or deposit is marked paid, but the certificate payment entries do not fully cover the recorded amount.",
-        "Review the existing payment evidence. Do not request another payment on this basis.",
-        { ...base, actor: "system", tone: "unknown" });
-      continue;
-    }
+    // Recorded-paid rows never become a fresh demand for payment.
+    if (c.status === "paid" || (deposit && ["paid", "applied"].includes(d.acompteState))) continue;
     if (!["draft", "ready", "sent"].includes(c.status)) {
       add("certificate_unknown", "Certificate status needs review", "The certificate has an unrecognised workflow state.",
         "Open the certificate to check its current status.", { ...base, actor: "system", tone: "unknown" });
@@ -82,9 +76,9 @@ export function deriveQuotationNextActions(input: QuotationActionEvidence): Quot
       continue;
     }
     if (delivered) {
-      add("await_payment", "Awaiting client payment", "The certificate was emailed successfully and the ledger still shows an outstanding balance.",
-        "Review the payment record if new evidence arrives. Do not record a payment without evidence.",
-        { ...financial, actor: "client", tone: "waiting", priority: 90 });
+      // Owner policy: an issued, delivered certificate is legally payable.
+      // Payment is not tracked or chased unless an exception is reported.
+      continue;
     } else if (evidence.pendingDelivery) {
       add("delivery_pending", "Certificate email in progress", "The certificate email is queued or being sent, and delivery has not yet been confirmed.",
         "Wait for the existing send attempt to finish. Check its delivery history rather than starting another send.",

@@ -32,7 +32,8 @@ describe("batched next action data", () => {
     queryRows[2] = [{ certificateId: 10, status: "sent", sentAt: new Date(), recipientEmail: "client@example.test" }];
     vi.mocked(storage.getCertificatPaymentsByProject).mockResolvedValue([{ certificatId: 10, amount: "20.00" }] as any);
     const result = await getProjectQuotationNextActions(9);
-    expect(result?.quotations[1].actions[0]).toMatchObject({ code: "await_payment", outstandingTtc: "100.00" });
+    // Delivery evidence was bound: an issued, delivered certificate is payable, so nothing is chased.
+    expect(result?.quotations[1].actions).toEqual([]);
     expect(storage.getCertificatPaymentsByProject).toHaveBeenCalledExactlyOnceWith(9);
     expect(select).toHaveBeenCalledTimes(3);
   });

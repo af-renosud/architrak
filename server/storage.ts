@@ -110,12 +110,6 @@ import {
 } from "@shared/schema";
 import { MAX_SIGNED_PDF_RETRY_ATTEMPTS } from "./services/signed-pdf-retry-policy";
 
-// Kept as a stable, explicit error marker so the upload finalizer can turn a
-// last-moment gate change into an operator-review outcome rather than routing
-// a source after the deposit became blocking.
-export const INTAKE_INVOICE_ROUTE_ACOMPTE_GATE_BLOCKED =
-  "Acompte gate became blocking before guarded source routing.";
-
 type InvoiceUpdate = Partial<InsertInvoice> & Partial<Pick<Invoice,
   "manualIntakeReviewRequired" | "manualIntakeReviewedAt" | "manualIntakeReviewedByUserId"
 >>;
@@ -2156,22 +2150,6 @@ export class DatabaseStorage implements IStorage {
           || resolvedDevis.contractorId !== invoiceData.contractorId
         ) {
           throw new Error("Resolved devis identity changed before promotion.");
-        }
-        // Financial completion and source routing happen in separate durable
-        // phases. Re-check the deposit gate while this final promotion holds
-        // the same devis lock as the relationship proof: an architect may
-        // have armed a pending/invoiced acompte after the financial worker
-        // observed an earlier, non-blocking state. A facture d'acompte itself
-        // remains exempt, otherwise its own lifecycle could never be linked.
-        const documentType = (
-          invoiceData.aiExtractedData as { documentType?: unknown } | null
-        )?.documentType;
-        const isAcompteInvoice = documentType === "acompte";
-        const acompteGateBlocked = resolvedDevis.acompteRequired === true
-          && resolvedDevis.allowProgressBeforeAcompte !== true
-          && ["pending", "invoiced"].includes(resolvedDevis.acompteState ?? "none");
-        if (options.routeSource === true && !isAcompteInvoice && acompteGateBlocked) {
-          throw new Error(INTAKE_INVOICE_ROUTE_ACOMPTE_GATE_BLOCKED);
         }
       }
       const [invoice] = await tx

@@ -321,7 +321,7 @@ describe("source-keyed intake invoice routing", () => {
     }
   });
 
-  it("does not route a progress invoice when a pending acompte is armed before final guarded promotion", async () => {
+  it("routes a progress invoice even while a required deposit is still pending (deposits never block)", async () => {
     const suffix = Date.now();
     const [contractor] = await db.insert(contractors).values({
       name: `T739 final-route gate contractor ${suffix}`,
@@ -375,15 +375,13 @@ describe("source-keyed intake invoice routing", () => {
         contractorId: contractor.id,
         expectedDevisId: quotation.id,
         expectedResolutionKey: `resolved:${quotation.id}:quotation`,
-        intakeNote: "Final promotion must re-check acompte gate",
-      }, { routeSource: true })).rejects.toThrow(/Acompte gate became blocking/);
+        intakeNote: "A pending deposit does not block filing",
+      }, { routeSource: true })).resolves.toMatchObject({ created: true });
 
       expect(await db.select().from(invoices)
-        .where(eq(invoices.sourceIntakeDocumentId, source.id))).toHaveLength(0);
+        .where(eq(invoices.sourceIntakeDocumentId, source.id))).toHaveLength(1);
       expect(await storage.getProjectIntakeDocument(source.id)).toMatchObject({
-        analysisState: "analyzing",
-        routingState: "unrouted",
-        promotedId: null,
+        routingState: "routed",
       });
     } finally {
       await db.delete(invoices).where(eq(invoices.sourceIntakeDocumentId, source.id));

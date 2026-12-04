@@ -1,6 +1,7 @@
 import { storage } from "../storage";
 import { computeCertificatDeductions, computeEffectiveTvaRatePercent } from "@shared/financial-utils";
 import { assertPvReceptionForSolde } from "./pv-reception.service";
+import { settleCertifiedDeposits } from "./acompte.service";
 import type { Contractor, Devis, Marche } from "@shared/schema";
 import type { CertificatDeductionExplanation } from "@shared/certificat-preview";
 
@@ -335,12 +336,14 @@ async function resolveCertificatDeductionsInternal(
     ? parseFloat(latestPrior.cumulativeAcompteRecoupment ?? "0")
     : 0;
 
-  // Task #462 — total deposit actually PAID on this contractor's devis and
+  // Task #462 — total deposit certified (issued, so payable; owner policy:
+  // no payment confirmation is needed) on this contractor's devis and
   // NOT yet recovered elsewhere. Only 'paid' counts: 'applied' is terminal
   // and means the deposit was already fully deducted through the invoice
   // deduction path ("déduction acompte versé"), so counting it here would
   // recover the same deposit a second time. Void devis are excluded: their
   // deposits are handled through the credit-note path.
+  await settleCertifiedDeposits(input.projectId);
   const devisList = await storage.getDevisByProject(input.projectId);
   const paidAcompteAmount = devisList
     .filter((d) =>

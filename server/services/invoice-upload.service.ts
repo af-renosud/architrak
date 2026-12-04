@@ -1,7 +1,4 @@
-import {
-  storage,
-  INTAKE_INVOICE_ROUTE_ACOMPTE_GATE_BLOCKED,
-} from "../storage";
+import { storage } from "../storage";
 import { uploadDocument } from "../storage/object-storage";
 import { validateExtraction } from "./extraction-validator";
 import { invoiceRequestAmounts } from "./invoice-request-amounts";
@@ -11,11 +8,8 @@ import { reconcileAdvisories } from "./advisory-reconciler";
 import { enqueueDriveUpload } from "./drive/upload-queue.service";
 import { assertPdfMagic } from "../middleware/upload";
 import { INVOICE_UPLOAD_ERROR_CODES } from "../../shared/invoice-upload-errors";
-import { evaluateAcompteGate, gateInputsFromDevis, linkAcompteInvoiceTx } from "./acompte.service";
-import {
-  applyInvoiceAcompteDeduction,
-  reconcilePaidAcompteFromCertificatLedger,
-} from "./invoice-acompte-application.service";
+import { linkAcompteInvoiceTx, settleCertifiedDeposits } from "./acompte.service";
+import { applyInvoiceAcompteDeduction } from "./invoice-acompte-application.service";
 import { safeExtractIban, safeExtractBic } from "../../shared/iban";
 import type { ValidatorWarningLike } from "@shared/advisory-codes";
 import type { Invoice, ServerInsertInvoice } from "@shared/schema";
@@ -102,10 +96,6 @@ export async function completeInvoiceFinancialEffects(
   }
 
   try {
-    // The initial upload gate is deliberately early (before object storage),
-    // but its result can be stale by the time this persisted invoice is being
-    // finalized. Re-check from the current devis before completing a source
-    // route, so a newly-blocking pending/invoiced deposit is never bypassed.
     const currentDevis = await storage.getDevis(invoice.devisId);
     if (
       !currentDevis
@@ -118,14 +108,7 @@ export async function completeInvoiceFinancialEffects(
         message: "The invoice no longer matches its devis, project, and contractor.",
       };
     }
-    const currentGate = evaluateAcompteGate(gateInputsFromDevis(currentDevis));
-    if (currentGate.blocked) {
-      return {
-        outcome: "needs_review",
-        code: currentGate.code,
-        message: currentGate.message,
-      };
-    }
+    await settleCertifiedDeposits(currentDevis.projectId);
     const application = await applyInvoiceAcompteDeduction(invoice.id);
     if (application.outcome === "needs_review") {
       return {
@@ -171,32 +154,16 @@ export async function processInvoiceUpload(
     };
   }
 
-  // Task #215 — parse FIRST so we can apply the acompte gate before
-  // touching object storage. This avoids leaving an orphaned PDF +
-  // project_documents row when the upload is rejected by the gate.
-  // The facture d'acompte itself is exempt so linking it never
-  // deadlocks against its own gate.
-  // Task #230 — background ingest hands a pre-parsed result down so we
-  // never re-run Gemini for the same buffer.
+  // Background ingest hands a pre-parsed result down so we never re-run
+  // Gemini for the same buffer. Deposits never block filing (owner policy):
+  // bring the deposit state up to date so certified deposits are recovered.
   const { parseDocument } = await import("../gmail/document-parser");
   const parsed = preParsed ?? await parseDocument(file.buffer, file.originalname);
 
   const isAcompteInvoice = parsed.documentType === "acompte";
-  if (!isAcompteInvoice && devis.acompteState === "pending") {
-    await reconcilePaidAcompteFromCertificatLedger(devis.id);
+  if (!isAcompteInvoice && ["pending", "invoiced"].includes(devis.acompteState)) {
+    await settleCertifiedDeposits(devis.projectId);
     devis = await storage.getDevis(devisId) ?? devis;
-  }
-  const gateDecision = evaluateAcompteGate(gateInputsFromDevis(devis), { isAcompteInvoice });
-  if (gateDecision.blocked) {
-    return {
-      success: false,
-      status: 409,
-      data: {
-        message: gateDecision.message,
-        code: gateDecision.code,
-        acompteState: gateDecision.state,
-      },
-    };
   }
 
   // Task #350 — extraction completeness hard gate, applied BEFORE object
@@ -273,13 +240,6 @@ export async function processInvoiceUpload(
       }
       return { outcome: "complete" };
     } catch (error) {
-      if (error instanceof Error && error.message === INTAKE_INVOICE_ROUTE_ACOMPTE_GATE_BLOCKED) {
-        return {
-          outcome: "needs_review",
-          code: "acompte_unpaid",
-          message: error.message,
-        };
-      }
       return {
         outcome: "retry",
         message: `The invoice was saved but source routing is still pending: ${error instanceof Error ? error.message : String(error)}`,

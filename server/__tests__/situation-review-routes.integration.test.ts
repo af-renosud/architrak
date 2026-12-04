@@ -62,10 +62,6 @@ const { state, storageSpy } = vi.hoisted(() => {
 });
 
 vi.mock("../storage", () => ({ storage: storageSpy }));
-vi.mock("../services/acompte.service", () => ({
-  evaluateAcompteGate: vi.fn(() => ({ blocked: false })),
-  gateInputsFromDevis: vi.fn(() => ({})),
-}));
 
 import situationsRouter from "../routes/situations";
 

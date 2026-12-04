@@ -608,7 +608,7 @@ describe("acompte certificat without invoice — full lifecycle", () => {
     }
   });
 
-  it("invoice mark-paid requires the locked exact linked invoice identity and datePaid", async () => {
+  it("invoice mark-paid requires the locked exact linked invoice identity", async () => {
     const [otherContractor] = await db.insert(contractors).values({ name: `T691 invoice mismatch ${Date.now()}` }).returning();
     const [target] = await db.insert(devis).values({
       projectId, contractorId, devisCode: "T691.invoice-paid", descriptionFr: "Invoice-linked deposit",
@@ -621,10 +621,6 @@ describe("acompte certificat without invoice — full lifecycle", () => {
     }).returning();
     try {
       expect((await post(`/api/devis/${target.id}/acompte/link-invoice`, { invoiceId: invoice.id })).status).toBe(200);
-      const missingDate = await post(`/api/devis/${target.id}/acompte/mark-paid`, { datePaid: "2025-01-15T10:00:00.000Z" });
-      expect(missingDate.status).toBe(409);
-      expect((await missingDate.json()).code).toBe("acompte_invoice_unpaid");
-
       await db.update(invoices).set({ contractorId: otherContractor.id, datePaid: "2025-01-16" }).where(eq(invoices.id, invoice.id));
       const mismatch = await post(`/api/devis/${target.id}/acompte/mark-paid`);
       expect(mismatch.status).toBe(409);
@@ -636,6 +632,14 @@ describe("acompte certificat without invoice — full lifecycle", () => {
       const [after] = await db.select().from(devis).where(eq(devis.id, target.id));
       expect(after.acompteState).toBe("paid");
       expect(after.acomptePaidAt?.toISOString()).toBe("2025-01-17T12:00:00.000Z");
+
+      // Payé is optional and one click: no payment date needed.
+      await db.update(invoices).set({ datePaid: null }).where(eq(invoices.id, invoice.id));
+      await db.update(devis).set({ acompteState: "invoiced", acomptePaidAt: null, acomptePaidVia: null }).where(eq(devis.id, target.id));
+      const oneClick = await post(`/api/devis/${target.id}/acompte/mark-paid`);
+      expect(oneClick.status).toBe(200);
+      const [afterOneClick] = await db.select().from(devis).where(eq(devis.id, target.id));
+      expect(afterOneClick.acompteState).toBe("paid");
     } finally {
       await db.delete(invoices).where(eq(invoices.id, invoice.id));
       await db.delete(devis).where(eq(devis.id, target.id));

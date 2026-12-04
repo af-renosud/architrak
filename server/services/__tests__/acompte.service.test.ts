@@ -1,60 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { evaluateAcompteGate, nextAcompteState, resolveAcompteAmounts, type GateInputs } from "../acompte.service";
+import { nextAcompteState, resolveAcompteAmounts } from "../acompte.service";
 import { buildAcompteInsertFields } from "../devis-upload.service";
-
-const baseGateInput = (over: Partial<GateInputs> = {}): GateInputs => ({
-  acompteRequired: false,
-  acompteState: "none",
-  allowProgressBeforeAcompte: false,
-  acompteAmountHt: null,
-  acomptePercent: null,
-  ...over,
-});
-
-describe("acompte.service — evaluateAcompteGate", () => {
-  it("allows when no acompte is required (state 'none')", () => {
-    expect(evaluateAcompteGate(baseGateInput())).toEqual({ blocked: false });
-  });
-
-  it("blocks when acompte required AND state is 'pending'", () => {
-    const decision = evaluateAcompteGate(
-      baseGateInput({ acompteRequired: true, acompteState: "pending", acompteAmountHt: "1500.00", acomptePercent: "30.00" }),
-    );
-    expect(decision.blocked).toBe(true);
-    if (!decision.blocked) throw new Error("unreachable");
-    expect(decision.code).toBe("acompte_unpaid");
-    expect(decision.state).toBe("pending");
-  });
-
-  it("blocks when state is 'invoiced' (facture d'acompte received but unpaid)", () => {
-    const decision = evaluateAcompteGate(
-      baseGateInput({ acompteRequired: true, acompteState: "invoiced", acompteAmountHt: "1500.00" }),
-    );
-    expect(decision.blocked).toBe(true);
-  });
-
-  it("allows when state is 'paid'", () => {
-    const decision = evaluateAcompteGate(
-      baseGateInput({ acompteRequired: true, acompteState: "paid" }),
-    );
-    expect(decision.blocked).toBe(false);
-  });
-
-  it("allows when allowProgressBeforeAcompte override is true", () => {
-    const decision = evaluateAcompteGate(
-      baseGateInput({ acompteRequired: true, acompteState: "pending", allowProgressBeforeAcompte: true }),
-    );
-    expect(decision.blocked).toBe(false);
-  });
-
-  it("allows when caller explicitly creates the facture d'acompte (isAcompteInvoice)", () => {
-    const decision = evaluateAcompteGate(
-      baseGateInput({ acompteRequired: true, acompteState: "pending" }),
-      { isAcompteInvoice: true },
-    );
-    expect(decision.blocked).toBe(false);
-  });
-});
 
 describe("acompte.service — nextAcompteState", () => {
   it("link_invoice: pending -> invoiced", () => {

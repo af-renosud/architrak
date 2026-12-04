@@ -1,28 +1,25 @@
 /**
- * Task #215 — Acompte (deposit) workflow business logic.
+ * Acompte (deposit) workflow business logic.
  *
  * The devis row carries the acompte spec (`acompteRequired`,
  * `acomptePercent`, `acompteAmountHt`, `acompteTrigger`), the lifecycle
- * state (`acompteState`), the per-devis gate override
- * (`allowProgressBeforeAcompte`), and the eventual link to the facture
- * d'acompte (`acompteInvoiceId`, `acomptePaidAt`).
+ * state (`acompteState`) and the eventual link to the facture d'acompte
+ * (`acompteInvoiceId`, `acomptePaidAt`).
  *
  * State machine:
  *
  *   none  ──(architect ticks "Acompte requis"
  *            OR extractor sees a deposit clause)──▶ pending
  *   pending  ──(facture d'acompte linked)──▶ invoiced
- *   invoiced ──(invoice.datePaid set OR
- *               POST /acompte/mark-paid)──▶ paid
- *   paid    ──(future: final reconciliation)──▶ applied
+ *   pending/invoiced ──(deposit certified in an issued certificate,
+ *                       OR optional one-click "Payé")──▶ paid
+ *   paid    ──(deduction printed on a later invoice)──▶ applied
  *
- * Gate:
- *   - Blocks situation/invoice creation when
- *     acompteRequired=true AND acompteState IN ('pending','invoiced')
- *     AND allowProgressBeforeAcompte=false.
- *   - The facture d'acompte itself is exempt (caller passes
- *     opts.isAcompteInvoice=true) so that linking the deposit invoice
- *     doesn't bootstrap-deadlock against its own gate.
+ * Owner policy (2026-12-04): an issued certificate is a legal payment
+ * authorisation and is treated as payable. The architect never has to
+ * confirm that money moved, so "paid" here means "certified/payable", and
+ * nothing blocks later invoices or situations while a deposit is open. The
+ * only deposit prompt left is the "Prepare deposit certificate" reminder.
  *
  * No raw float math — all amounts go through `roundCurrency` and are
  * compared at 2 decimals only at evaluation time.
@@ -37,82 +34,39 @@ import { resolveCertificatTvaDecision } from "./certificat-deductions.service";
 
 export type AcompteState = "none" | "pending" | "invoiced" | "paid" | "applied";
 
-export const ACOMPTE_GATE_BLOCKING_STATES: ReadonlySet<AcompteState> = new Set<AcompteState>([
-  "pending",
-  "invoiced",
-]);
-
-export interface GateBlockedReason {
-  blocked: true;
-  code: "acompte_unpaid";
-  message: string;
-  state: AcompteState;
-  acompteAmountHt: string | null;
-  acomptePercent: string | null;
-}
-
-export interface GateAllowed {
-  blocked: false;
-}
-
-export type GateDecision = GateAllowed | GateBlockedReason;
-
-export interface GateInputs {
-  acompteRequired: boolean;
-  acompteState: string;
-  allowProgressBeforeAcompte: boolean;
-  acompteAmountHt: string | null;
-  acomptePercent: string | null;
-}
-
 /**
- * Decide whether progress invoicing (situation creation, generic
- * invoice creation) is allowed for a devis.
- *
- * The facture d'acompte itself MUST bypass this gate: when the caller
- * is creating the deposit invoice, pass `opts.isAcompteInvoice=true`.
+ * Move every open deposit on the project to "paid" once it has been certified
+ * in an issued (sealed or ready/sent/paid, non-superseded) certificate: either its own deposit
+ * certificate, or a certificate that includes the facture d'acompte. Idempotent.
  */
-export function evaluateAcompteGate(
-  devis: GateInputs,
-  opts: { isAcompteInvoice?: boolean } = {},
-): GateDecision {
-  if (opts.isAcompteInvoice) return { blocked: false };
-  if (!devis.acompteRequired) return { blocked: false };
-  if (devis.allowProgressBeforeAcompte) return { blocked: false };
-  const state = devis.acompteState as AcompteState;
-  if (!ACOMPTE_GATE_BLOCKING_STATES.has(state)) return { blocked: false };
-
-  const amountStr = devis.acompteAmountHt ?? null;
-  const pctStr = devis.acomptePercent ?? null;
-  const amountFr = amountStr ? `${Number(amountStr).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} € HT` : null;
-  const pctFr = pctStr ? `${Number(pctStr).toLocaleString("fr-FR")}\u00A0%` : null;
-  const spec = amountFr && pctFr ? `${pctFr} (${amountFr})` : amountFr ?? pctFr ?? "Acompte requis";
-  const stateMsg = state === "pending"
-    ? "facture d'acompte not yet received"
-    : "facture d'acompte not yet paid";
-
-  return {
-    blocked: true,
-    code: "acompte_unpaid",
-    message: `Cannot create a progress situation/invoice: the acompte of ${spec} must be settled before invoicing. Current state: ${stateMsg}. To exceptionally bypass this, enable "Autoriser la facturation avant acompte" on the devis.`,
-    state,
-    acompteAmountHt: amountStr,
-    acomptePercent: pctStr,
-  };
-}
-
-/**
- * Project a `Devis` row down to the gate-relevant fields. Keeps
- * callsites concise and centralises the string→bool mapping.
- */
-export function gateInputsFromDevis(d: Devis): GateInputs {
-  return {
-    acompteRequired: d.acompteRequired === true,
-    acompteState: d.acompteState ?? "none",
-    allowProgressBeforeAcompte: d.allowProgressBeforeAcompte === true,
-    acompteAmountHt: d.acompteAmountHt ?? null,
-    acomptePercent: d.acomptePercent ?? null,
-  };
+export async function settleCertifiedDeposits(projectId: number): Promise<number[]> {
+  const result = await db.execute<{ id: number }>(sql`
+    UPDATE devis d SET
+      acompte_state = 'paid',
+      acompte_paid_at = now(),
+      acompte_paid_via = CASE WHEN EXISTS (
+        SELECT 1 FROM certificats c
+        WHERE c.acompte_devis_id = d.id AND c.status <> 'superseded' AND (c.pdf_storage_key IS NOT NULL OR c.status IN ('ready', 'sent', 'paid'))
+      ) THEN 'certificat_no_invoice' ELSE 'invoice' END,
+      updated_at = now()
+    WHERE d.project_id = ${projectId}
+      AND d.acompte_required = true
+      AND d.acompte_state IN ('pending', 'invoiced')
+      AND (
+        EXISTS (
+          SELECT 1 FROM certificats c
+          WHERE c.acompte_devis_id = d.id AND c.status <> 'superseded' AND (c.pdf_storage_key IS NOT NULL OR c.status IN ('ready', 'sent', 'paid'))
+        )
+        OR (d.acompte_invoice_id IS NOT NULL AND EXISTS (
+          SELECT 1 FROM certificat_sources s
+          JOIN certificats c ON c.id = s.certificat_id
+          WHERE s.invoice_id = d.acompte_invoice_id AND s.late_association IS NULL
+            AND c.status <> 'superseded' AND (c.pdf_storage_key IS NOT NULL OR c.status IN ('ready', 'sent', 'paid'))
+        ))
+      )
+    RETURNING d.id
+  `);
+  return result.rows.map((row) => Number(row.id));
 }
 
 /**
@@ -241,7 +195,7 @@ export async function linkAcompteInvoiceTx(input: {
 /** Mark an invoice-linked deposit paid only from the invoice's recorded payment evidence. */
 export async function markAcompteInvoicePaidTx(devisId: number): Promise<
   | { ok: true; devis: Devis }
-  | { ok: false; code: "devis_not_found" | "acompte_invalid_transition" | "acompte_invoice_missing" | "acompte_invoice_mismatch" | "acompte_invoice_unpaid"; currentState?: string }
+  | { ok: false; code: "devis_not_found" | "acompte_invalid_transition" | "acompte_invoice_missing" | "acompte_invoice_mismatch"; currentState?: string }
 > {
   return db.transaction(async (tx) => {
     const [locked] = await tx.select().from(devisTable).where(eq(devisTable.id, devisId)).for("update");
@@ -255,10 +209,10 @@ export async function markAcompteInvoicePaidTx(devisId: number): Promise<
     if (invoice.devisId !== locked.id || invoice.projectId !== locked.projectId || invoice.contractorId !== locked.contractorId) {
       return { ok: false as const, code: "acompte_invoice_mismatch" as const };
     }
-    if (!invoice.datePaid) return { ok: false as const, code: "acompte_invoice_unpaid" as const };
+    // Optional one-click record: no payment date is required (owner policy).
     const [updated] = await tx.update(devisTable).set({
       acompteState: "paid",
-      acomptePaidAt: new Date(`${invoice.datePaid}T12:00:00.000Z`),
+      acomptePaidAt: invoice.datePaid ? new Date(`${invoice.datePaid}T12:00:00.000Z`) : new Date(),
       acomptePaidVia: "invoice",
       updatedAt: sql`now()`,
     }).where(eq(devisTable.id, locked.id)).returning();

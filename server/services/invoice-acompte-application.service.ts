@@ -71,65 +71,6 @@ function asFiniteNumber(value: unknown): number | null {
 }
 
 /**
- * A paid opening-deposit certificat is stronger evidence than the stale devis
- * workflow flag. Reconcile that fact before applying the progress-invoice gate
- * so the team is never asked to confirm the same payment twice.
- */
-export async function reconcilePaidAcompteFromCertificatLedger(devisId: number): Promise<boolean> {
-  return db.transaction(async (tx) => {
-    const [lockedDevis] = await tx.select().from(devis).where(eq(devis.id, devisId)).for("update");
-    if (
-      !lockedDevis
-      || !lockedDevis.acompteRequired
-      || lockedDevis.acompteState !== "pending"
-      || lockedDevis.acompteInvoiceId != null
-    ) {
-      return false;
-    }
-    const amounts = resolveAcompteAmounts(lockedDevis);
-    if (!amounts) return false;
-
-    const [certificat] = await tx
-      .select()
-      .from(certificats)
-      .where(and(eq(certificats.acompteDevisId, lockedDevis.id), ne(certificats.status, "superseded")))
-      .for("update");
-    if (
-      !certificat
-      || certificat.projectId !== lockedDevis.projectId
-      || certificat.contractorId !== lockedDevis.contractorId
-      || roundCurrency(Number(certificat.netToPayHt)) !== amounts.amountHt
-      || roundCurrency(Number(certificat.netToPayTtc)) !== amounts.amountTtc
-    ) {
-      return false;
-    }
-
-    const payments = await tx
-      .select()
-      .from(certificatPayments)
-      .where(eq(certificatPayments.certificatId, certificat.id))
-      .for("update");
-    const paymentState = computeCertificatPaymentState(
-      Number(certificat.netToPayTtc),
-      payments.map((payment) => Number(payment.amount)),
-    );
-    if (!paymentState.fullyPaid) return false;
-
-    const coverageDate = payments
-      .map((payment) => payment.datePaid)
-      .sort()
-      .at(-1);
-    await tx.update(devis).set({
-      acompteState: "paid",
-      acomptePaidAt: coverageDate ? new Date(`${coverageDate}T12:00:00.000Z`) : sql`now()`,
-      acomptePaidVia: "certificat_no_invoice",
-      updatedAt: sql`now()`,
-    }).where(eq(devis.id, lockedDevis.id));
-    return true;
-  });
-}
-
-/**
  * Apply the exact opening-deposit deduction printed on a source-bound invoice.
  * The immutable row is both the replay key and the accounting proof. Anything
  * ambiguous is refused rather than inferred.
@@ -302,8 +243,11 @@ export async function applyInvoiceAcompteDeduction(
       && roundCurrency(Number(audit.amountTtc)) === amounts.amountTtc
       ? audit
       : null;
-    if (!paymentState.fullyPaid && !matchingAudit) {
-      return { outcome: "needs_review" as const, code: "acompte_payment_unproven", message: "The opening-deposit payment is not covered by the certificat ledger or matching operator audit." };
+    // Owner policy: an issued deposit certificate is a legal payment
+    // authorisation and counts as payable; no payment record is required.
+    const issued = certificat.pdfStorageKey != null || ["ready", "sent", "paid"].includes(certificat.status);
+    if (!paymentState.fullyPaid && !matchingAudit && !issued) {
+      return { outcome: "needs_review" as const, code: "acompte_certificat_not_issued", message: "The opening-deposit certificate has not been issued yet." };
     }
 
     const ledgerPaidAt = payments.map((payment) => payment.datePaid).sort().at(-1) ?? null;

@@ -15,4 +15,8 @@ Use contractor-level totals for the certificate authorisation summary when quota
 
 **How to apply:** Keep invoice-based dashboard measures distinct from the issued-authorisation PDF summary. Preserve sealed PDFs and use controlled reissue for document corrections.
 
-**Deposits too (owner, 2026-12-04):** the owner rejected any hard rule that makes the architect confirm a deposit (acompte) was paid before later invoices or situations can be filed. The practice chases payment only by exception, when a contractor reports non-payment. The current acompte gate (blocks while state is pending/invoiced; "Payé" demands a recorded supplier-invoice payment date) contradicts this and is under review. Don't extend it.
+**Deposits too (owner decision, 2026-12-04):** issued = legally payable. Deposits never block invoices or situations (the acompte gate and its override toggle were removed). Once the deposit is in an issued certificate (its own deposit certificate, or one including the facture d'acompte), the devis moves to "paid" automatically and later certificates deduct it with no payment confirmation. "Payé" is an optional one click, needing no payment date. Next actions do not show delivered certificates as awaiting payment. The only deposit prompt left is the "Prepare deposit certificate" reminder, which the owner wants kept.
+
+**Why:** the owner said the architect's responsibility ends at issuing; payment is chased only when a contractor reports it unpaid.
+
+**How to apply:** never reintroduce payment-confirmation gates or "awaiting payment" chasers. A "contractor reports not paid" exception flag does not exist yet; build it only if asked.

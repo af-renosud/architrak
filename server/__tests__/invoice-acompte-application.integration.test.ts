@@ -20,10 +20,8 @@ import {
   projects,
   users,
 } from "@shared/schema";
-import {
-  applyInvoiceAcompteDeduction,
-  reconcilePaidAcompteFromCertificatLedger,
-} from "../services/invoice-acompte-application.service";
+import { applyInvoiceAcompteDeduction } from "../services/invoice-acompte-application.service";
+import { settleCertifiedDeposits } from "../services/acompte.service";
 import {
   createCertificatFromInvoices,
   deriveCertificatFromInvoices,
@@ -379,7 +377,7 @@ describe("invoice opening-deposit application", () => {
   });
 
   it("reconciles a paid C1, applies exact invoice arithmetic once, and preserves conflicts", async () => {
-    expect(await reconcilePaidAcompteFromCertificatLedger(devisId)).toBe(true);
+    expect(await settleCertifiedDeposits(projectId)).toContain(devisId);
     const [afterReconcile] = await db.select().from(devis).where(eq(devis.id, devisId));
     expect(afterReconcile.acompteState).toBe("paid");
 

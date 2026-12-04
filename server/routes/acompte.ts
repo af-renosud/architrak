@@ -135,9 +135,9 @@ router.post(
     if (result.ok) return res.json(result.devis);
     if (result.code === "devis_not_found") return res.status(404).json({ message: "Devis not found" });
     return res.status(409).json({
-      message: result.code === "acompte_invoice_unpaid"
-        ? "The linked supplier invoice has no recorded payment date."
-        : "Cannot mark the acompte as paid without linked invoice payment evidence.",
+      message: result.code === "acompte_invalid_transition"
+        ? "Only a deposit with a linked deposit invoice can be marked paid."
+        : "The linked deposit invoice is missing or belongs to another quotation.",
       code: result.code,
       currentState: result.currentState,
     });
