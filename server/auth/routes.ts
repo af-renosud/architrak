@@ -1,4 +1,5 @@
 import type { Express, Request, Response } from "express";
+import { randomBytes } from "node:crypto";
 import { getAuthUrl, exchangeCodeForUser, DomainRestrictionError } from "./google-oauth";
 import { storage } from "../storage";
 import { env } from "../env";
@@ -11,37 +12,51 @@ function getCallbackUrl(req: Request): string {
 }
 
 export function registerAuthRoutes(app: Express) {
-  app.get("/api/auth/login", (req: Request, res: Response) => {
+  const startOAuth = (linkGmail: boolean) => async (req: Request, res: Response) => {
     try {
       const callbackUrl = getCallbackUrl(req);
-      const authUrl = getAuthUrl(callbackUrl);
+      const state = randomBytes(32).toString("hex");
+      const authUrl = getAuthUrl(callbackUrl, { state, linkGmail });
+      req.session.oauthState = { value: state, createdAt: Date.now() };
+      // Persist before leaving the app: the callback must see this exact state.
+      await new Promise<void>((resolve, reject) => {
+        req.session.save((err) => err ? reject(err) : resolve());
+      });
       res.redirect(authUrl);
     } catch (error: any) {
-      res.status(500).json({ message: error.message });
+      console.error("OAuth initiation error:", safeErrorDiagnostic(error));
+      res.status(500).json({ message: "Failed to start authentication" });
     }
-  });
+  };
+  app.get("/api/auth/login", startOAuth(false));
 
   // /api/auth/link-gmail — opt-in inbox-monitoring grant. Same OAuth flow as
   // /login but adds the gmail.modify scope and forces prompt=consent so
   // Google returns a refresh_token (only emitted on first consent). Idempotent
   // — re-running just refreshes the stored refresh_token.
-  app.get("/api/auth/link-gmail", (req: Request, res: Response) => {
-    try {
-      const callbackUrl = getCallbackUrl(req);
-      const authUrl = getAuthUrl(callbackUrl, { linkGmail: true });
-      res.redirect(authUrl);
-    } catch (error: any) {
-      res.status(500).json({ message: error.message });
-    }
-  });
+  app.get("/api/auth/link-gmail", startOAuth(true));
 
   app.get("/api/auth/callback", async (req: Request, res: Response) => {
-    const code = req.query.code as string;
-    if (!code) {
-      return res.status(400).json({ message: "Missing authorization code" });
-    }
-
     try {
+      const pending = req.session.oauthState;
+      // Consume even on a rejected/cancelled callback. No code may be exchanged
+      // or account data written until the browser-bound state has been checked.
+      delete req.session.oauthState;
+      await new Promise<void>((resolve, reject) => {
+        req.session.save((err) => err ? reject(err) : resolve());
+      });
+      const state = req.query.state;
+      if (
+        typeof state !== "string" || !pending || state !== pending.value ||
+        Date.now() - pending.createdAt > 10 * 60 * 1000 ||
+        pending.createdAt > Date.now()
+      ) {
+        return res.status(400).json({ message: "Invalid or expired login attempt. Please start again." });
+      }
+      const code = req.query.code;
+      if (typeof code !== "string" || !code) {
+        return res.status(400).json({ message: "Missing authorization code" });
+      }
       const callbackUrl = getCallbackUrl(req);
       const result = await exchangeCodeForUser(code, callbackUrl);
       const googleUser = result.user;

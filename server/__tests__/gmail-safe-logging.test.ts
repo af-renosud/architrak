@@ -103,7 +103,10 @@ describe("credential-safe diagnostics", () => {
       mocks.updateTokens.mockRejectedValue(sensitiveError());
     }
     const res = { status: vi.fn().mockReturnThis(), json: vi.fn() };
-    await handlers.get("/api/auth/callback")!({ query: { code: secrets[4] }, headers: {}, protocol: "https" }, res);
+    await handlers.get("/api/auth/callback")!({
+      query: { code: secrets[4], state: "test-state" }, headers: {}, protocol: "https",
+      session: { oauthState: { value: "test-state", createdAt: Date.now() }, save: (cb: Function) => cb() },
+    }, res);
     expect(res.json).toHaveBeenCalledWith({ message: "Authentication failed" });
     assertLogsSafe(log);
   });

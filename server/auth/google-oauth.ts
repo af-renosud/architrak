@@ -50,11 +50,13 @@ export function getOAuthClientForRefreshToken(refreshToken: string): OAuth2Clien
 }
 
 export interface AuthUrlOptions {
+  /** Unpredictable value bound to the browser's pre-auth session. */
+  state: string;
   /** Adds the Gmail-polling scope and forces consent so refresh_token is returned. */
   linkGmail?: boolean;
 }
 
-export function getAuthUrl(callbackUrl: string, opts: AuthUrlOptions = {}): string {
+export function getAuthUrl(callbackUrl: string, opts: AuthUrlOptions): string {
   const client = getClient();
   const scopes = ["openid", "email", "profile"];
   if (opts.linkGmail) {
@@ -64,6 +66,7 @@ export function getAuthUrl(callbackUrl: string, opts: AuthUrlOptions = {}): stri
     access_type: "offline",
     scope: scopes,
     redirect_uri: callbackUrl,
+    state: opts.state,
     hd: ALLOWED_DOMAIN,
     // prompt=consent is essential when linkGmail=true: Google only returns a
     // refresh_token on FIRST consent. Re-authing users (the entire existing
