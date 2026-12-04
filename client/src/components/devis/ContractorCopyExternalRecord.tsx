@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { apiRequest } from "@/lib/queryClient";
+import { LinkifiedText } from "@/components/ui/linkified-text";
 
 export type ExternalDelivery = {
   id: number;
@@ -143,7 +144,7 @@ export function ContractorCopyExternalRecord({ devisId, contractorName, canRecor
           <span className="text-muted-foreground">{delivery.currentDocument ? "Current signed document" : "Previous document / signature record"}</span>
         </div>
         <p className="break-words">{delivery.recipient}</p>
-        {delivery.note && <p className="whitespace-pre-wrap break-words text-muted-foreground">{delivery.note}</p>}
+        {delivery.note && <p className="whitespace-pre-wrap break-words text-muted-foreground"><LinkifiedText text={delivery.note} /></p>}
         <p className="mt-0.5 text-muted-foreground">Operator recorded; does not confirm receipt.</p>
       </div>)}
     </div>}

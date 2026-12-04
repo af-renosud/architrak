@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/sheet";
 import { apiRequest, projectScopedKey, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { LinkifiedText } from "@/components/ui/linkified-text";
 
 /**
  * Running internal notes on a quotation or invoice: a dated, signed thread
@@ -194,7 +195,7 @@ function DocumentNotesSheet({
               <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
                 Earlier note (Edit references)
               </p>
-              <p className="mt-1 whitespace-pre-wrap text-[12px]">{legacyNote}</p>
+              <p className="mt-1 whitespace-pre-wrap text-[12px]"><LinkifiedText text={legacyNote} /></p>
             </div>
           )}
           {notes.isLoading && <p className="text-[12px] text-muted-foreground">Loading notes…</p>}
@@ -238,7 +239,7 @@ function DocumentNotesSheet({
                   Note removed by its author on {formatWhen(note.deletedAt)}.
                 </p>
               ) : (
-                <p className="mt-1 whitespace-pre-wrap break-words text-[12px]">{note.body}</p>
+                <p className="mt-1 whitespace-pre-wrap break-words text-[12px]"><LinkifiedText text={note.body} /></p>
               )}
             </div>
           ))}

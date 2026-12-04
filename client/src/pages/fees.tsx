@@ -31,6 +31,7 @@ import type { Project, Fee, FeeEntry } from "@shared/schema";
 import { z } from "zod";
 
 import { Amount } from "@/components/ui/amount";
+import { LinkifiedText } from "@/components/ui/linkified-text";
 
 const PHASE_OPTIONS = [
   { value: "conception", label: "Conception" },
@@ -598,7 +599,7 @@ export default function Fees() {
                         ) : null}
                         {m.notes ? (
                           <span data-testid={`text-fee-milestone-notes-${m.id}`}>
-                            {" · "}{m.notes}
+                            {" · "}<LinkifiedText text={m.notes} />
                           </span>
                         ) : null}
                       </div>

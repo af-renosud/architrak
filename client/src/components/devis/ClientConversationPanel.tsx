@@ -6,6 +6,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { ClientCheck, ClientCheckMessage, DevisLineItem } from "@shared/schema";
+import { LinkifiedText } from "@/components/ui/linkified-text";
 
 // Dates are JSON strings over the wire, rather than the schema's Date objects.
 type Serialized<T> = { [K in keyof T]: T[K] extends Date ? string : T[K] extends Date | null ? string | null : T[K] };
@@ -94,13 +95,13 @@ function ConversationThread({
                 <span className="capitalize text-muted-foreground">{message.authorType}</span>
                 <Timestamp value={message.createdAt} />
               </div>
-              <p className="text-[11px] whitespace-pre-wrap break-words">{message.body}</p>
+              <p className="text-[11px] whitespace-pre-wrap break-words"><LinkifiedText text={message.body} /></p>
             </li>
           ))}
         </ol>
       )}
       {conversation.resolutionNote && (
-        <p className="text-[11px] whitespace-pre-wrap break-words"><span className="font-semibold">Resolution: </span>{conversation.resolutionNote}</p>
+        <p className="text-[11px] whitespace-pre-wrap break-words"><span className="font-semibold">Resolution: </span><LinkifiedText text={conversation.resolutionNote} /></p>
       )}
       {readOnly ? (
         <p className="text-[10px] text-muted-foreground">

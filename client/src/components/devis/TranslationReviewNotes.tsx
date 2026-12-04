@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronDown, Lock, MessageSquare } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { DevisCheck } from "@shared/schema";
+import { LinkifiedText } from "@/components/ui/linkified-text";
 
 export type TranslationReviewCheck = Pick<DevisCheck, "id" | "devisId" | "lineItemId" | "origin" | "query" | "status">;
 
@@ -33,7 +34,7 @@ export function TranslationReviewNotes({ lineItemId, note, checks }: {
       </p>
       {note?.trim() && <div>
         <p className="mb-1 font-semibold">Internal line note</p>
-        <p className="whitespace-pre-wrap break-words">{note}</p>
+        <p className="whitespace-pre-wrap break-words"><LinkifiedText text={note} /></p>
       </div>}
       {checks.map(check => <div key={check.id}>
         <p className="mb-1 font-semibold">Contractor question · {statuses[check.status] ?? check.status.replace(/_/g, " ")}</p>

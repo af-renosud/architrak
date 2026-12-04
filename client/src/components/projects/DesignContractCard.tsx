@@ -28,6 +28,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
 import { DesignContractUpload, type ConfirmedDesignContract } from "./DesignContractUpload";
 import type { ArchitectFeeInvoice, DesignContract, DesignContractMilestone, DesignContractTriggerEvent, MilestonePaymentSuggestion } from "@shared/schema";
+import { LinkifiedText } from "@/components/ui/linkified-text";
 
 type MilestoneSuggestionWithContext = MilestonePaymentSuggestion & {
   milestoneLabel: string;
@@ -725,7 +726,7 @@ export function DesignContractCard({ projectId }: DesignContractCardProps) {
                   ) : null}
                   {m.notes ? (
                     <span data-testid={`text-milestone-notes-${m.id}`}>
-                      {" · "}{m.notes}
+                      {" · "}<LinkifiedText text={m.notes} />
                     </span>
                   ) : null}
                 </div>

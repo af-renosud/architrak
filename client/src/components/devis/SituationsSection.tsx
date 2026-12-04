@@ -22,6 +22,7 @@ import {
   MONEY_KIND_COLORS, moneyCard, moneyCardBody, moneyCardFooter, moneyCardTitle, moneyEmptyState,
   moneyFooterLink, moneyGroupCount, moneyGroupTitle, moneyIconTile, moneyPrimaryButton, moneySecondaryButton,
 } from "./money-card-styles";
+import { LinkifiedText } from "@/components/ui/linkified-text";
 
 interface SituationReviewLine {
   id: number;
@@ -195,7 +196,7 @@ function SituationLineRow({
         <tr className={`border-l-[3px] ${colors.border}`}>
           <td colSpan={6} className="px-2 pb-1 pt-0">
             <p className="text-[10px] text-[#c1a27b] italic truncate cursor-pointer" onClick={() => setNotesOpen(true)} data-testid={`text-situation-note-preview-${line.id}`}>
-              {notes}
+              <LinkifiedText text={notes} />
             </p>
           </td>
         </tr>

@@ -12,6 +12,7 @@ import {
 import { useWorksheet, type WorksheetDetail } from "./use-client-worksheet";
 import { QuotationChecksPanel } from "./QuotationChecksPanel";
 import { WorksheetAgreementPanel } from "./WorksheetAgreementPanel";
+import { LinkifiedText } from "@/components/ui/linkified-text";
 
 const euros = (c: number) => c / 100;
 const STATUS_STYLE: Record<WorksheetStatus, string> = {
@@ -299,7 +300,7 @@ function WorksheetRow({ line, result, readOnly, expanded, onToggle, onPatch, onD
             : <span className="whitespace-pre-line">{line.description}</span>}
           {(line.note || line.tag) && (
             <span className="mt-0.5 block text-[10px] text-sky-800">
-              {line.tag && <span className="mr-1 rounded bg-sky-100 px-1">{WORKSHEET_TAGS[line.tag]}</span>}{line.note}
+              {line.tag && <span className="mr-1 rounded bg-sky-100 px-1">{WORKSHEET_TAGS[line.tag]}</span>}<LinkifiedText text={line.note} />
             </span>
           )}
         </td>

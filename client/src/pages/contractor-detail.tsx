@@ -14,6 +14,7 @@ import type { Contractor, Devis, Invoice, Project } from "@shared/schema";
 
 import { Amount } from "@/components/ui/amount";
 import { ContractorBankingDetails } from "@/components/contractors/ContractorBankingDetails";
+import { LinkifiedText } from "@/components/ui/linkified-text";
 
 export default function ContractorDetail() {
   const params = useParams<{ id: string }>();
@@ -261,7 +262,7 @@ export default function ContractorDetail() {
               {contractor.notes && (
                 <div className="pt-3 border-t border-[rgba(0,0,0,0.05)] dark:border-[rgba(255,255,255,0.06)]">
                   <TechnicalLabel>Notes</TechnicalLabel>
-                  <p className="text-[12px] text-muted-foreground mt-1" data-testid="text-notes">{contractor.notes}</p>
+                  <p className="text-[12px] text-muted-foreground mt-1" data-testid="text-notes"><LinkifiedText text={contractor.notes} /></p>
                 </div>
               )}
             </div>

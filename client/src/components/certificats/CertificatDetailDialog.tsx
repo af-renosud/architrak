@@ -37,6 +37,7 @@ import {
 
 import { Amount } from "@/components/ui/amount";
 import { formatCurrency as fmt } from "@/lib/utils";
+import { LinkifiedText } from "@/components/ui/linkified-text";
 
 interface PaymentLedgerResponse {
   payments: PaymentWithEvidence[];
@@ -350,7 +351,7 @@ export function CertificatPaymentsSection({ cert, initialInvoiceId }: { cert: Ce
             <span className="font-semibold text-foreground">{<Amount value={parseFloat(p.amount)} denomination="TTC" />}</span>
             <span className="text-muted-foreground"> — {methodLabel[p.method] ?? p.method} le {p.datePaid}</span>
             {p.reference && <span className="text-[10px] text-muted-foreground italic"> (réf. {p.reference})</span>}
-            {p.note && <p className="text-[11px] text-muted-foreground whitespace-pre-wrap">{p.note}</p>}
+            {p.note && <p className="text-[11px] text-muted-foreground whitespace-pre-wrap"><LinkifiedText text={p.note} /></p>}
             {!!p.invoiceAllocations?.length && <p className="text-[10px] text-muted-foreground">{p.invoiceAllocations.map((allocation) => `Facture #${invoices.find((invoice) => invoice.id === allocation.invoiceId)?.invoiceNumber ?? allocation.invoiceId} : ${fmt(Number(allocation.amount))}`).join(" · ")}</p>}
             {p.evidenceFileName ? <Button variant="ghost" size="sm" onClick={() => setEvidencePayment(p)} data-testid={`button-payment-evidence-${p.id}`}>Justificatif PDF — {p.evidenceFileName}</Button>
               : canWrite && <Button variant="outline" size="sm" disabled={proofMutation.isPending} onClick={() => { setProofTarget(p.id); setProofFile(null); setProofError(null); }} data-testid={`button-add-payment-evidence-${p.id}`}>Ajouter un justificatif PDF</Button>}
@@ -404,7 +405,7 @@ export function CertificatPaymentsSection({ cert, initialInvoiceId }: { cert: Ce
       </div>}
       {(ledger?.audits ?? []).filter((audit) => audit.action === "deleted").map((audit) => <div key={audit.id} className="rounded-md bg-muted/40 p-2 text-[11px] text-muted-foreground" data-testid={`audit-deleted-payment-${audit.paymentId}`}>
         Paiement supprimé — {audit.snapshot?.amount && fmt(Number(audit.snapshot.amount))} · {new Date(audit.createdAt).toLocaleDateString("fr-FR")}
-        {audit.snapshot?.note && <p className="whitespace-pre-wrap">{audit.snapshot.note}</p>}
+        {audit.snapshot?.note && <p className="whitespace-pre-wrap"><LinkifiedText text={audit.snapshot.note} /></p>}
         {audit.snapshot?.evidenceFileName && <Button variant="ghost" size="sm" onClick={() => setEvidencePayment({ ...audit.snapshot!, id: audit.paymentId })}>Justificatif conservé — {audit.snapshot.evidenceFileName}</Button>}
       </div>)}
       {evidencePayment && <PdfPopoutViewer pdfUrl={`/api/certificat-payments/${evidencePayment.id}/evidence`} downloadUrl={`/api/certificat-payments/${evidencePayment.id}/evidence`} downloadName={evidencePayment.evidenceFileName ?? "justificatif.pdf"} devisCode={`Justificatif — ${currentCert.certificateRef}`} viewerId={`payment-evidence-${evidencePayment.id}`} onClose={closeEvidence} />}
@@ -846,7 +847,7 @@ export function CertificatDetailDialog({ cert, contractor, onClose }: { cert: Ce
           {cert.notes && (
             <div>
               <TechnicalLabel>Notes</TechnicalLabel>
-              <p className="text-[12px] text-muted-foreground mt-1" data-testid="text-cert-detail-notes">{cert.notes}</p>
+              <p className="text-[12px] text-muted-foreground mt-1" data-testid="text-cert-detail-notes"><LinkifiedText text={cert.notes} /></p>
             </div>
           )}
         </div>

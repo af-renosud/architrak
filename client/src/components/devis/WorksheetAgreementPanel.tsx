@@ -15,6 +15,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import {
   COMPARISON_LABELS, type ComparisonStatus, type RevisionChange, type WorksheetComparison,
 } from "@shared/worksheet-agreement";
+import { LinkifiedText } from "@/components/ui/linkified-text";
 
 const fmtDate = (v: string) => new Date(v).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Paris" });
 const euros = (c: number) => c / 100;
@@ -175,7 +176,7 @@ function CommentsList({ data, worksheetId, onDone }: { data: ShareState | undefi
             {r.comments.map(c => (
               <div key={c.id} className={`mt-1 rounded px-2 py-1 ${c.acknowledgedAt ? "bg-slate-50" : "bg-amber-50"}`} data-testid={`worksheet-comment-${c.id}`}>
                 <p className="text-[10px] text-muted-foreground">{c.authorName ?? c.authorEmail} · {fmtDate(c.createdAt)}</p>
-                <p className="whitespace-pre-wrap break-words">{c.body}</p>
+                <p className="whitespace-pre-wrap break-words"><LinkifiedText text={c.body} /></p>
               </div>
             ))}
             {unread > 0 && (

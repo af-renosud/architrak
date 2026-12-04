@@ -3,6 +3,7 @@ import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import type { QuotationReplacementHistory as HistoryEntry } from "@shared/quotation-replacement";
 import { ReviewPreviousQuotationWorkDialog } from "./ReviewPreviousQuotationWorkDialog";
+import { LinkifiedText } from "@/components/ui/linkified-text";
 
 export function QuotationReplacementHistory({ entries, devisId, projectId }: {
   entries: HistoryEntry[];
@@ -37,7 +38,7 @@ export function QuotationReplacementHistory({ entries, devisId, projectId }: {
                 <p className="mt-1 text-muted-foreground">
                   {entry.actorName} · <time dateTime={entry.createdAt}>{new Date(entry.createdAt).toLocaleString("fr-FR")}</time>
                 </p>
-                <p className="mt-1 whitespace-pre-wrap break-words"><span className="font-semibold">Internal context: </span>{entry.note}</p>
+                <p className="mt-1 whitespace-pre-wrap break-words"><span className="font-semibold">Internal context: </span><LinkifiedText text={entry.note} /></p>
               </details>
             </div>
           );

@@ -107,6 +107,7 @@ import { ClientSealedCopies, type ClientCopySummary } from "@/components/devis/C
 import { commitmentLabel, type FinancialSummary as ProjectFinancialSummary } from "@/lib/financial-summary";
 import { unappliedExtractedDeposit } from "@shared/deposit-terms";
 import { DocumentNotesButton, useDocumentNoteCounts } from "@/components/documents/DocumentNotes";
+import { LinkifiedText } from "@/components/ui/linkified-text";
 
 export type LotCodeValue = {
   lotCatalogId: number | null;
@@ -3585,7 +3586,7 @@ function LineItemWithCheck({
         <tr className={`border-l-[3px] ${colors.border}`}>
           <td colSpan={6} className="px-2 pb-1 pt-0">
             <p className="text-[10px] text-[#c1a27b] italic truncate cursor-pointer" onClick={() => setNotesOpen(true)} data-testid={`text-note-preview-${li.id}`}>
-              {notes}
+              <LinkifiedText text={notes} />
             </p>
           </td>
         </tr>
@@ -5628,7 +5629,7 @@ function ChecksPanel({
                   {c.messages.map((m) => (
                     <div key={m.id} className={`text-[11px] rounded p-1.5 ${m.authorType === "contractor" ? "bg-emerald-50 border border-emerald-200" : "bg-slate-50 border border-slate-200"}`}>
                       <div className="text-[9px] font-semibold text-slate-500 mb-0.5">{m.authorType === "contractor" ? (m.authorName || "Entreprise") : "Vous"}</div>
-                      <div className="whitespace-pre-wrap">{m.body}</div>
+                      <div className="whitespace-pre-wrap"><LinkifiedText text={m.body} /></div>
                     </div>
                   ))}
                 </div>
@@ -6417,7 +6418,7 @@ function DevisDetailInline({ devis, projectId, contractors, lots, isArchived = f
           data-testid={`text-devis-notes-${devis.id}`}
         >
           <span className="mr-1.5 text-[10px] font-semibold uppercase tracking-widest text-amber-600 dark:text-amber-400">Notes</span>
-          {devis.notes}
+          <LinkifiedText text={devis.notes} />
         </div>
       )}
       <AlertDialog

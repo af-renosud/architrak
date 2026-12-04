@@ -32,6 +32,7 @@ import type {
 } from "@shared/reconciliation-dto";
 import { Amount } from "@/components/ui/amount";
 import { formatCurrency as fmt } from "@/lib/utils";
+import { LinkifiedText } from "@/components/ui/linkified-text";
 
 interface AccountingStatus {
   projectId: number;
@@ -295,7 +296,7 @@ function ResolvedCaseRow({ card }: { card: ResolvedReviewCard }) {
           {card.reasoning && <p className="text-[11px] text-muted-foreground">{card.reasoning}</p>}
           {card.note && (
             <p className="text-[11px] text-foreground">
-              <span className="font-semibold">Note: </span>{card.note}
+              <span className="font-semibold">Note: </span><LinkifiedText text={card.note} />
             </p>
           )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
