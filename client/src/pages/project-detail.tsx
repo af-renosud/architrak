@@ -2405,8 +2405,8 @@ export default function ProjectDetail() {
                   toast({
                     title: "Deposit certificate created",
                     description: cert.certificateRef
-                      ? `${cert.certificateRef} — draft, no invoice needed. It does not prove the deposit was paid.`
-                      : "Draft created, no invoice needed. It does not prove the deposit was paid.",
+                      ? `${cert.certificateRef} — draft created. Review it, then issue and send it.`
+                      : "Draft created. Review it, then issue and send it.",
                   });
                 }}
                 onReviewInvoices={() => {

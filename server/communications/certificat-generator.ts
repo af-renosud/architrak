@@ -616,10 +616,16 @@ export async function generateCertificatPdf(
   if (isAcompte && !devisWithAllInvoices.some((e) => e.devis.id === certificat.acompteDevisId)) {
     throw new Error(`Le devis de l'acompte (${certificat.acompteDevisId}) est introuvable ou annulé pour le certificat ${certificat.certificateRef}.`);
   }
+  // A deposit certified from its linked facture d'acompte carries that one
+  // invoice as its source; it is the only invoice the document presents.
   const scopedEntries = isAcompte
     ? devisWithAllInvoices
         .filter((e) => e.devis.id === certificat.acompteDevisId)
-        .map((e) => ({ devis: e.devis, invoices: [] as Invoice[] }))
+        .map((e) => ({
+          devis: e.devis,
+          invoices: e.invoicesAll.filter((inv) =>
+            inv.id === e.devis.acompteInvoiceId && selectedInvoiceIds.has(inv.id)),
+        }))
     : scoped
       ? devisWithAllInvoices
           .map((e) => ({ devis: e.devis, invoices: e.invoicesAll.filter((inv) => selectedInvoiceIds.has(inv.id)) }))
@@ -839,7 +845,8 @@ export async function generateCertificatPdf(
     // Retention held by THIS certificat = its cumulative retention less the
     // cumulative on the latest prior progress certificat (same ordering as
     // the deduction resolver; acompte and superseded rows never count).
-    const priorProgress = (await storage.getCertificatsByProjectAndContractor(project.id, certificat.contractorId))
+    const contractorCerts = await storage.getCertificatsByProjectAndContractor(project.id, certificat.contractorId);
+    const priorProgress = contractorCerts
       .filter((c) =>
         c.id !== certificat.id && c.id !== certificat.reissuedFromCertificatId &&
         c.status !== "superseded" && c.acompteDevisId == null &&
@@ -866,7 +873,7 @@ export async function generateCertificatPdf(
       hasBankGuarantee,
       isAcompte: certificat.acompteDevisId != null,
       transferRef,
-      paidAcompteHt: paidAcompteHtFor(allDevis),
+      paidAcompteHt: paidAcompteHtFor(allDevis, contractorCerts),
     });
   }
 
@@ -1188,11 +1195,16 @@ function provenAcomptePercent(d: Devis, netHt: number): number | null {
 }
 
 /** Same basis as the deduction resolver: paid (not invoice-applied) deposits
- * on this contractor's non-void Devis. */
-function paidAcompteHtFor(devisList: Devis[]): number {
+ * on this contractor's non-void Devis, at the amount their deposit
+ * certificate actually paid when there is one. */
+function paidAcompteHtFor(devisList: Devis[], contractorCerts: Certificat[]): number {
   return roundCurrency(devisList
     .filter((d) => d.status !== "void" && d.signOffStage !== "void" && d.acompteState === "paid")
-    .reduce((sum, d) => sum + (parseFloat(d.acompteAmountHt ?? "0") || 0), 0));
+    .reduce((sum, d) => {
+      const depositCert = contractorCerts.find((c) => c.acompteDevisId === d.id && c.status !== "superseded");
+      const paid = depositCert ? parseFloat(depositCert.netToPayHt ?? "0") : parseFloat(d.acompteAmountHt ?? "0");
+      return sum + (paid || 0);
+    }, 0));
 }
 
 /**

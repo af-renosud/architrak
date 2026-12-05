@@ -25,8 +25,12 @@ import { unappliedExtractedDeposit } from "@shared/deposit-terms";
 export const MANUAL_EXCEPTION_REASON_MIN = 10;
 
 export interface CertificateCreationOptions {
-  /** Pending deposit with no live deposit certificate yet. */
-  deposit: { label: string } | null;
+  /**
+   * Deposit with no live deposit certificate yet: either pending (no invoice
+   * needed) or already invoiced, in which case the approved facture d'acompte
+   * supplies the figures.
+   */
+  deposit: { label: string; invoiceNumber: string | null } | null;
   /**
    * The quotation PDF announces a deposit that was never set up on the
    * quotation, so the deposit step cannot be offered yet.
@@ -90,20 +94,38 @@ export function resolveCertificateCreationOptions(input: {
       invoice.datePaid == null &&
       !linkedInvoiceIds.has(invoice.id),
   );
-  const awaitingReview = onThisQuotation.filter(
-    (invoice) => invoice.status === "draft" || invoice.status === "pending",
-  );
+  const depositInvoice =
+    devis.acompteInvoiceId != null
+      ? invoices.find((invoice) => invoice.id === devis.acompteInvoiceId) ?? null
+      : null;
+  const awaitingReview = [
+    ...onThisQuotation,
+    ...(depositInvoice && devis.acompteState === "invoiced" ? [depositInvoice] : []),
+  ].filter((invoice) => invoice.status === "draft" || invoice.status === "pending");
   const isSupplier = contractor.archidocPartnerType === "supplier";
   const hasLiveDepositCert = certificats.some(
     (cert) => cert.acompteDevisId === devis.id && cert.status !== "superseded",
   );
-  const deposit =
-    devis.acompteState === "pending" &&
+  const depositOpen =
     devis.signOffStage === "client_signed_off" &&
     devis.status !== "void" &&
-    !hasLiveDepositCert
-      ? { label: depositLabel(devis) }
-      : null;
+    !hasLiveDepositCert;
+  const deposit =
+    depositOpen && devis.acompteState === "pending"
+      ? { label: depositLabel(devis), invoiceNumber: null }
+      : depositOpen &&
+          devis.acompteState === "invoiced" &&
+          depositInvoice != null &&
+          depositInvoice.status === "approved" &&
+          !linkedInvoiceIds.has(depositInvoice.id)
+        ? {
+            label: `Deposit invoice ${depositInvoice.invoiceNumber} · ${Number(depositInvoice.amountHt).toLocaleString("fr-FR", {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })} € HT`,
+            invoiceNumber: depositInvoice.invoiceNumber,
+          }
+        : null;
   const unapplied = unappliedExtractedDeposit(devis);
   const depositNotSetUp = unapplied && !hasLiveDepositCert
     ? {
@@ -184,7 +206,9 @@ export function CertificateCreationRouter({
                 <div className="min-w-0">
                   <p className="text-[12px] font-semibold">Deposit certificate</p>
                   <p className="text-[11px] text-muted-foreground">
-                    {deposit.label} is due and has no certificate yet. No invoice is needed.
+                    {deposit.invoiceNumber
+                      ? `${deposit.label} has no certificate yet. The certificate uses the invoice figures.`
+                      : `${deposit.label} is due and has no certificate yet. No invoice is needed.`}
                   </p>
                 </div>
                 <GenerateDepositCertificateButton

@@ -25,7 +25,7 @@
  * compared at 2 decimals only at evaluation time.
  */
 import type { Devis } from "@shared/schema";
-import { acompteNoInvoicePayments, certificats, contractors as contractorsTable, devis as devisTable, emailDocuments, invoices, marches as marchesTable, projectIntakeDocuments, projects } from "@shared/schema";
+import { acompteNoInvoicePayments, certificatSources, certificats, contractors as contractorsTable, devis as devisTable, emailDocuments, invoices, marches as marchesTable, projectIntakeDocuments, projects } from "@shared/schema";
 import { deriveCertificatWorksAmounts, deriveTvaAmount, roundCurrency } from "@shared/financial-utils";
 import { db } from "../db";
 import { allocateCertificateRef } from "../storage";
@@ -229,6 +229,119 @@ export async function linkAcompteInvoiceTx(input: {
       .where(eq(devisTable.id, input.devisId))
       .returning();
     return { ok: true as const, devis: updated };
+  });
+}
+
+export type InvoicedDepositCertificateResult =
+  | { ok: true; certificat: typeof certificats.$inferSelect }
+  | {
+      ok: false;
+      code:
+        | "devis_not_found"
+        | "acompte_invalid_transition"
+        | "acompte_devis_not_signed"
+        | "acompte_invoice_missing"
+        | "acompte_invoice_mismatch"
+        | "acompte_invoice_not_approved"
+        | "acompte_certificat_exists"
+        | "acompte_invoice_already_certified";
+      certificateRef?: string;
+    };
+
+/**
+ * Deposit certificate for a deposit whose facture d'acompte is already
+ * linked (state 'invoiced'). The invoice is the evidence: its own HT, TVA
+ * and TTC are certified, with no retenue, prorata or recoupment, and the
+ * invoice becomes the certificate's source. Without this, a linked deposit
+ * invoice could not be certified at all: the no-invoice deposit path
+ * requires 'pending' and progress certificates refuse deposit invoices.
+ * Serialised with grouped creation and sealing by the same per-(project,
+ * contractor) advisory lock, and with linking by the devis row lock.
+ */
+export async function createInvoicedDepositCertificate(devisId: number): Promise<InvoicedDepositCertificateResult> {
+  return db.transaction(async (tx) => {
+    const [pre] = await tx
+      .select({ projectId: devisTable.projectId, contractorId: devisTable.contractorId })
+      .from(devisTable)
+      .where(eq(devisTable.id, devisId));
+    if (!pre) return { ok: false as const, code: "devis_not_found" as const };
+    await tx.execute(sql`select pg_advisory_xact_lock(${pre.projectId}, ${pre.contractorId})`);
+    const nextRef = await allocateCertificateRef(tx, pre.projectId);
+    const [locked] = await tx.select().from(devisTable).where(eq(devisTable.id, devisId)).for("update");
+    if (!locked || locked.projectId !== pre.projectId || locked.contractorId !== pre.contractorId) {
+      return { ok: false as const, code: "devis_not_found" as const };
+    }
+    if (!locked.acompteRequired || locked.acompteState !== "invoiced" || locked.status === "void" || locked.signOffStage === "void") {
+      return { ok: false as const, code: "acompte_invalid_transition" as const };
+    }
+    if (locked.signOffStage !== "client_signed_off") {
+      return { ok: false as const, code: "acompte_devis_not_signed" as const };
+    }
+    if (locked.acompteInvoiceId == null) {
+      return { ok: false as const, code: "acompte_invoice_missing" as const };
+    }
+    const [liveAcompteCert] = await tx
+      .select({ certificateRef: certificats.certificateRef })
+      .from(certificats)
+      .where(and(eq(certificats.acompteDevisId, devisId), ne(certificats.status, "superseded")))
+      .limit(1);
+    if (liveAcompteCert) {
+      return { ok: false as const, code: "acompte_certificat_exists" as const, certificateRef: liveAcompteCert.certificateRef };
+    }
+    const [invoice] = await tx.select().from(invoices).where(eq(invoices.id, locked.acompteInvoiceId)).for("update");
+    if (!invoice) return { ok: false as const, code: "acompte_invoice_missing" as const };
+    if (invoice.devisId !== locked.id || invoice.projectId !== locked.projectId || invoice.contractorId !== locked.contractorId) {
+      return { ok: false as const, code: "acompte_invoice_mismatch" as const };
+    }
+    if (invoice.status !== "approved") {
+      return { ok: false as const, code: "acompte_invoice_not_approved" as const };
+    }
+    const claimed = await tx.execute<{ certificate_ref: string }>(sql`
+      SELECT c.certificate_ref FROM certificat_sources s
+      JOIN certificats c ON c.id = s.certificat_id
+      WHERE s.invoice_id = ${invoice.id} AND c.status <> 'superseded'
+      LIMIT 1
+    `);
+    if (claimed.rows.length > 0) {
+      return {
+        ok: false as const,
+        code: "acompte_invoice_already_certified" as const,
+        certificateRef: claimed.rows[0].certificate_ref,
+      };
+    }
+    const amountHt = roundCurrency(parseFloat(invoice.amountHt));
+    const amountTtc = roundCurrency(parseFloat(invoice.amountTtc));
+    const tvaAmount = roundCurrency(amountTtc - amountHt);
+    const autoliquidation = tvaAmount === 0 && amountHt > 0;
+    const ratePercent = amountHt > 0 ? roundCurrency((tvaAmount / amountHt) * 100) : 0;
+    const [created] = await tx
+      .insert(certificats)
+      .values({
+        projectId: locked.projectId,
+        contractorId: locked.contractorId,
+        certificateRef: nextRef,
+        dateIssued: new Date().toISOString().split("T")[0],
+        totalWorksHt: amountHt.toFixed(2),
+        pvMvAdjustment: "0.00",
+        previousPayments: "0.00",
+        retenueGarantie: "0.00",
+        cumulativeProrataDeduction: "0.00",
+        periodProrataDeduction: "0.00",
+        cumulativeAcompteRecoupment: "0.00",
+        periodAcompteRecoupment: "0.00",
+        tvaRatePercent: ratePercent.toFixed(2),
+        tvaAutoliquidation: autoliquidation,
+        tvaRateSource: autoliquidation ? "autoliquidation" : "documentary",
+        tvaEvidenceKind: "exact_invoices",
+        netToPayHt: amountHt.toFixed(2),
+        tvaAmount: tvaAmount.toFixed(2),
+        netToPayTtc: amountTtc.toFixed(2),
+        notes: `Acompte on devis ${locked.devisCode} — facture d'acompte ${invoice.invoiceNumber}; recovered progressively from the following progress certificats.`,
+        acompteDevisId: devisId,
+      })
+      .returning();
+    await tx.insert(certificatSources).values({ certificatId: created.id, invoiceId: invoice.id, situationId: null });
+    return { ok: true as const, certificat: created };
   });
 }
 

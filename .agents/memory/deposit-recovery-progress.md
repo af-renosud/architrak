@@ -8,3 +8,8 @@ A progress certificate whose only source is a devis's deposit invoice is auto-re
 
 **Why:** owner (Dec 2026) asked for recovery "as the contractor did" and insisted fixes be self-service, never needing the agent to patch data. A real C1 had certified the deposit invoice as works, which double-counted it.
 **How to apply:** operators change the rule on the contractor's Marché; the certificate preview explains rule, basis and progress beside the "Récupération acompte" line.
+
+## Linked deposit invoices must stay certifiable
+Once a facture d'acompte is linked (acompteState 'invoiced'), the no-invoice deposit path and progress certificates both refuse it; the deposit certificate is created from the invoice's own figures (invoice = certificate source).
+**Why:** both refusals pointed at each other and left operators with only the manual exception (real production dead end).
+**How to apply:** any new refusal of deposit invoices must name a working route; never leave a deposit state with no certificate path.

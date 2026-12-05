@@ -67,6 +67,30 @@ describe("resolveCertificateCreationOptions", () => {
     expect(options.goStraightToInvoices).toBe(false);
   });
 
+  it("offers the linked, approved deposit invoice as the deposit certificate", () => {
+    const depositInvoice = invoice(8, "approved", { invoiceNumber: "FD00000151", amountHt: "37008.27" });
+    const options = resolve({
+      devis: { acompteState: "invoiced", acompteInvoiceId: 8 },
+      invoices: [depositInvoice],
+    });
+    expect(options.deposit?.invoiceNumber).toBe("FD00000151");
+    expect(options.deposit?.label).toMatch(/^Deposit invoice FD00000151 · 37[\s\u00a0\u202f]008,27 € HT$/);
+    expect(options.eligibleInvoices).toEqual([]);
+    expect(options.goStraightToInvoices).toBe(false);
+    // Already certified, or still waiting for review: no deposit option.
+    expect(resolve({
+      devis: { acompteState: "invoiced", acompteInvoiceId: 8 },
+      invoices: [depositInvoice],
+      linked: [8],
+    }).deposit).toBeNull();
+    const pending = resolve({
+      devis: { acompteState: "invoiced", acompteInvoiceId: 8 },
+      invoices: [invoice(8, "pending")],
+    });
+    expect(pending.deposit).toBeNull();
+    expect(pending.awaitingReview.map((inv) => inv.id)).toEqual([8]);
+  });
+
   it("hides the deposit once a live deposit certificate exists", () => {
     const options = resolve({
       devis: { acompteState: "pending" },

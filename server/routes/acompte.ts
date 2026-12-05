@@ -15,7 +15,7 @@ import { requireAuth } from "../auth/middleware";
 import { validateRequest } from "../middleware/validate";
 import { rejectClientCertificateReference } from "../middleware/certificate-reference";
 import { rejectClientCertificateTva } from "../middleware/certificate-tva";
-import { confirmNoInvoiceAcomptePayment, linkAcompteInvoiceTx, markAcompteInvoicePaidTx, resolveAcompteAmounts, resolveAutomaticAcompteCertificateAmountsTx } from "../services/acompte.service";
+import { confirmNoInvoiceAcomptePayment, createInvoicedDepositCertificate, linkAcompteInvoiceTx, markAcompteInvoicePaidTx, resolveAcompteAmounts, resolveAutomaticAcompteCertificateAmountsTx } from "../services/acompte.service";
 import { db } from "../db";
 import { certificats, devis as devisTable } from "@shared/schema";
 import { eq, sql } from "drizzle-orm";
@@ -178,12 +178,38 @@ router.post(
         code: "acompte_devis_not_signed",
       });
     }
+    if (devis.acompteState === "invoiced") {
+      // The linked facture d'acompte is the evidence: certify its figures.
+      try {
+        const result = await createInvoicedDepositCertificate(devisId);
+        if (result.ok) return res.status(201).json(result.certificat);
+        const messages: Record<typeof result.code, string> = {
+          devis_not_found: "Devis not found",
+          acompte_invalid_transition: "The deposit changed while creating the certificate — refresh and retry.",
+          acompte_devis_not_signed: "The devis must be signed by the client before certifying the deposit.",
+          acompte_invoice_missing: "The linked deposit invoice could not be found.",
+          acompte_invoice_mismatch: "The linked deposit invoice belongs to another quotation or contractor.",
+          acompte_invoice_not_approved: "Approve the deposit invoice before certifying it.",
+          acompte_certificat_exists: `A deposit certificate already exists for this devis${result.certificateRef ? ` (${result.certificateRef})` : ""}.`,
+          acompte_invoice_already_certified: `The deposit invoice is already certified${result.certificateRef ? ` by ${result.certificateRef}` : ""}.`,
+        };
+        return res
+          .status(result.code === "devis_not_found" ? 404 : 409)
+          .json({ message: messages[result.code], code: result.code, certificateRef: result.certificateRef });
+      } catch (err) {
+        const { code, constraint } = pgErrorInfo(err);
+        if (code === "23505" && constraint === "certificats_acompte_devis_unique") {
+          return res.status(409).json({
+            message: "A deposit certificate already exists for this devis.",
+            code: "acompte_certificat_exists",
+          });
+        }
+        throw err;
+      }
+    }
     if (devis.acompteState !== "pending") {
       return res.status(409).json({
-        message:
-          devis.acompteState === "invoiced"
-            ? "A facture d'acompte is already linked — mark it paid via the invoice path instead."
-            : `Cannot generate an acompte certificat from state "${devis.acompteState}".`,
+        message: `Cannot generate an acompte certificat from state "${devis.acompteState}".`,
         code: "acompte_invalid_transition",
         currentState: devis.acompteState,
       });
