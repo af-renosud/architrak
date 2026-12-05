@@ -19,29 +19,27 @@ import { PdfPasswordProtectedError } from "../gmail/document-parser";
 import { INVOICE_UPLOAD_ERROR_CODES } from "../../shared/invoice-upload-errors";
 import { approveInvoice } from "../services/invoice-approval.service";
 import { reopenInvoiceDraft } from "../services/draft-reopen.service";
-import { invoiceRequestConflict } from "../../shared/invoice-request-guard";
 import { getDocumentStream, getDocumentBuffer } from "../storage/object-storage";
 import {
   generateInvoicePackagePdf,
   ProjectOverviewNotFoundError,
 } from "../services/project-overview-pdf.service";
-import { validateExtraction, type ValidationWarning } from "../services/extraction-validator";
-import type { ParsedDocument } from "../gmail/document-parser";
-import { roundCurrency, deriveTvaAmount } from "../../shared/financial-utils";
 import {
-  reconcileAdvisories,
   getAdvisoriesForInvoice,
   acknowledgeAdvisoryForSubject,
 } from "../services/advisory-reconciler";
 import { validateRequest } from "../middleware/validate";
 import {
-  applyInvoiceAcompteDeduction,
-  invoiceAcompteProtectedSnapshot,
-} from "../services/invoice-acompte-application.service";
-import {
   hasLiveCertificateSource,
   isInvoiceCertificateSourceDatabaseRefusal,
 } from "../services/invoice-certificate-source-guard.service";
+
+import {
+  changesApplicationProtectedInvoiceField,
+  confirmInvoiceDraft,
+  IMMUTABLE_APPLICATION_BODY,
+  IMMUTABLE_CERTIFICATE_SOURCE_BODY,
+} from "../services/invoice-confirmation.service";
 
 const router = Router();
 import { existingCertificateInvoiceLink, LateInvoiceLinkError } from "../services/certificate-late-invoice.service";
@@ -129,41 +127,14 @@ const invoiceConfirmSchema = z.object({
   dateIssued: z.string().optional(),
   manualReviewConfirmed: z.literal(true).optional(),
 }).strict();
-type InvoiceConfirmInput = z.infer<typeof invoiceConfirmSchema>;
 
-// An application is an immutable accounting snapshot of both the invoice
-// gross totals and its source/devis relationship.  The generic invoice
-// endpoints must not let those live values diverge after that snapshot exists.
-const applicationProtectedInvoiceFields = new Set([
-  "amountHt",
-  "tvaAmount",
-  "amountTtc",
-  "devisId",
-  "projectId",
-  "contractorId",
-  "sourceIntakeDocumentId",
-  "pdfPath",
-  "aiExtractedData",
-]);
-
-function changesApplicationProtectedInvoiceField(data: Record<string, unknown>): boolean {
-  return Object.keys(data).some((key) => applicationProtectedInvoiceFields.has(key));
-}
 
 function immutableApplicationResponse(res: Response) {
-  return res.status(409).json({
-    code: "invoice_acompte_application_immutable",
-    message:
-      "This invoice has an applied opening-deposit snapshot. Its totals and source relationship can no longer be changed or deleted.",
-  });
+  return res.status(409).json(IMMUTABLE_APPLICATION_BODY);
 }
 
 function immutableCertificateSourceResponse(res: Response) {
-  return res.status(409).json({
-    code: "invoice_certificate_source_immutable",
-    message:
-      "This invoice is evidence for an active payment certificate. Its totals and source relationship can no longer be changed or deleted.",
-  });
+  return res.status(409).json(IMMUTABLE_CERTIFICATE_SOURCE_BODY);
 }
 
 router.get("/api/devis/:devisId/invoices", async (req, res) => {
@@ -378,212 +349,9 @@ router.post(
   requireAuth,
   validateRequest({ params: idParams, body: invoiceConfirmSchema }),
   async (req, res) => {
-    try {
-      const invoiceId = Number(req.params.id);
-      const corrections = { ...req.body };
-      const manualReviewConfirmed = corrections.manualReviewConfirmed === true;
-      delete corrections.manualReviewConfirmed;
-      const preparation = await db.transaction(async (tx) => {
-        // The application service takes this same row lock before creating its
-        // snapshot. This serialises corrections against application creation:
-        // either the correction lands first and is snapshotted, or the
-        // application lands first and the correction is refused.
-        const [invoice] = await tx
-          .select()
-          .from(invoicesTable)
-          .where(eq(invoicesTable.id, invoiceId))
-          .for("update");
-        if (!invoice) return { outcome: "not_found" as const };
-        if (invoice.status !== "draft") return { outcome: "not_draft" as const };
-        if (invoice.manualIntakeReviewRequired && !manualReviewConfirmed) {
-          return { outcome: "manual_review_required" as const };
-        }
-
-        if (changesApplicationProtectedInvoiceField(corrections)) {
-          const [application] = await tx
-            .select({ id: invoiceAcompteApplications.id })
-            .from(invoiceAcompteApplications)
-            .where(eq(invoiceAcompteApplications.invoiceId, invoice.id))
-            .limit(1);
-          if (application) return { outcome: "immutable" as const };
-          if (await hasLiveCertificateSource(tx, invoice.id)) {
-            return { outcome: "certificate_source_immutable" as const };
-          }
-        }
-
-        const updates: Record<string, unknown> = {};
-        const finalHt = corrections.amountHt != null
-          ? roundCurrency(corrections.amountHt)
-          : roundCurrency(Number(invoice.amountHt));
-        const finalTtc = corrections.amountTtc != null
-          ? roundCurrency(corrections.amountTtc)
-          : roundCurrency(Number(invoice.amountTtc));
-        if (
-          invoice.manualIntakeReviewRequired
-          && (finalHt <= 0 || finalTtc <= 0 || finalTtc < finalHt)
-        ) {
-          return { outcome: "manual_review_incomplete" as const };
-        }
-
-        if (corrections.amountHt != null) updates.amountHt = String(finalHt);
-        if (corrections.amountTtc != null) updates.amountTtc = String(finalTtc);
-        if (corrections.amountHt != null || corrections.amountTtc != null) {
-          updates.tvaAmount = String(deriveTvaAmount(finalHt, finalTtc));
-        }
-        if (corrections.invoiceNumber != null) updates.invoiceNumber = corrections.invoiceNumber;
-        if (corrections.dateIssued != null) updates.dateIssued = corrections.dateIssued;
-
-        // Revalidate the stored document on every confirm, including an empty
-        // corrections body. AI output remains evidence; final invoice values
-        // are authoritative.
-        const aiData = (invoice.aiExtractedData as Record<string, unknown> | null) ?? {};
-        const { invoiceRequestAmounts } = await import("../services/invoice-request-amounts");
-        const sourceEvidence = { documentType: "invoice", ...aiData } as ParsedDocument;
-        invoiceRequestAmounts(sourceEvidence);
-        const requestConflict = invoiceRequestConflict({
-          aiExtractedData: sourceEvidence, amountHt: finalHt, amountTtc: finalTtc,
-        });
-        if (requestConflict) return { outcome: "request_conflict" as const, message: requestConflict };
-        if (sourceEvidence.openingDepositSourceTotals && !aiData.openingDepositSourceTotals) {
-          updates.aiExtractedData = sourceEvidence;
-        }
-        const canonicalParsed = {
-          ...sourceEvidence,
-          amountHt: finalHt,
-          amountTtc: finalTtc,
-          tvaAmount: deriveTvaAmount(finalHt, finalTtc),
-          invoiceNumber: corrections.invoiceNumber ?? invoice.invoiceNumber,
-          date: corrections.dateIssued ?? invoice.dateIssued ?? undefined,
-        } as ParsedDocument;
-        const revalidation = validateExtraction(canonicalParsed);
-        const warnings: ValidationWarning[] = revalidation.warnings;
-        updates.validationWarnings = warnings;
-        updates.aiConfidence = revalidation.confidenceScore;
-
-        const [revalidated] = await tx
-          .update(invoicesTable)
-          .set(updates as Partial<typeof invoicesTable.$inferInsert>)
-          .where(eq(invoicesTable.id, invoice.id))
-          .returning();
-        return { outcome: "prepared" as const, invoice: revalidated, warnings };
-      });
-
-      if (preparation.outcome === "request_conflict") {
-        return res.status(409).json({ code: "invoice_request_conflict", message: preparation.message });
-      }
-      if (preparation.outcome === "not_found") {
-        return res.status(404).json({ message: "Invoice not found" });
-      }
-      if (preparation.outcome === "not_draft") {
-        return res.status(400).json({ message: "Only draft invoices can be confirmed" });
-      }
-      if (preparation.outcome === "manual_review_required") {
-        return res.status(409).json({
-          code: "manual_intake_review_required",
-          message: "Explicitly confirm that you reviewed this manually submitted PDF before continuing.",
-        });
-      }
-      if (preparation.outcome === "manual_review_incomplete") {
-        return res.status(422).json({
-          code: "manual_intake_review_incomplete",
-          message: "Enter and verify positive HT and TTC amounts before confirming this manually submitted invoice.",
-        });
-      }
-      if (preparation.outcome === "immutable") return immutableApplicationResponse(res);
-      if (preparation.outcome === "certificate_source_immutable") {
-        return immutableCertificateSourceResponse(res);
-      }
-
-      const { invoice: revalidated, warnings: nextWarnings } = preparation;
-      try {
-        await reconcileAdvisories({ invoiceId }, nextWarnings);
-      } catch (advErr) {
-        const message = advErr instanceof Error ? advErr.message : String(advErr);
-        console.error("[Invoice Confirm] Advisory reconciliation failed:", message);
-        return res.status(503).json({
-          code: "invoice_advisory_reconciliation_failed",
-          message: "Invoice validation was saved, but its review advisories could not be reconciled. The invoice remains a draft; retry confirmation.",
-          reviewRequired: true,
-          invoice: revalidated,
-        });
-      }
-
-      const blockingWarnings = nextWarnings.filter((warning) => warning.severity === "error");
-      if (blockingWarnings.length > 0) {
-        return res.status(422).json({
-          code: "invoice_validation_failed",
-          message: "Invoice validation found blocking errors. Review or correct them before confirming.",
-          reviewRequired: true,
-          warnings: blockingWarnings,
-          invoice: revalidated,
-        });
-      }
-
-      const preparedProtectedSnapshot = invoiceAcompteProtectedSnapshot(revalidated);
-      const acompteApplication = await applyInvoiceAcompteDeduction(
-        revalidated.id,
-        preparedProtectedSnapshot,
-      );
-      if (acompteApplication.outcome === "needs_review") {
-        return res.status(409).json({
-          code: acompteApplication.code,
-          message: acompteApplication.message,
-          reviewRequired: true,
-          invoice: revalidated,
-        });
-      }
-
-      // Advisory reconciliation and acompte application happen outside the
-      // preparation transaction. Re-lock and compare the exact protected facts
-      // before draft→pending so a concurrent edit cannot confirm stale input.
-      const pendingTransition = await db.transaction(async (tx) => {
-        const [current] = await tx
-          .select()
-          .from(invoicesTable)
-          .where(eq(invoicesTable.id, revalidated.id))
-          .for("update");
-        if (!current) return { outcome: "not_found" as const };
-        if (current.status !== "draft") return { outcome: "changed" as const };
-        if (invoiceRequestConflict(current)) return { outcome: "changed" as const };
-        if (
-          JSON.stringify(invoiceAcompteProtectedSnapshot(current))
-          !== JSON.stringify(preparedProtectedSnapshot)
-        ) {
-          return { outcome: "changed" as const };
-        }
-        const [invoice] = await tx
-          .update(invoicesTable)
-          .set({
-            status: "pending",
-            ...(current.manualIntakeReviewRequired
-              ? {
-                  manualIntakeReviewRequired: false,
-                  manualIntakeReviewedAt: new Date(),
-                  manualIntakeReviewedByUserId: Number(req.session.userId),
-                }
-              : {}),
-          })
-          .where(eq(invoicesTable.id, current.id))
-          .returning();
-        return { outcome: "updated" as const, invoice };
-      });
-      if (pendingTransition.outcome !== "updated") {
-        return res.status(409).json({
-          code: "invoice_confirmation_input_changed",
-          message: "The invoice changed while confirmation was in progress. Review it and confirm again.",
-          reviewRequired: true,
-        });
-      }
-      const updated = pendingTransition.invoice;
-      if (updated) await storage.revokeDevisCheckTokenIfFullyInvoiced(updated.devisId);
-      res.json(updated);
-    } catch (err: unknown) {
-      if (isInvoiceCertificateSourceDatabaseRefusal(err)) {
-        return immutableCertificateSourceResponse(res);
-      }
-      const message = err instanceof Error ? err.message : String(err);
-      res.status(500).json({ message: `Confirm failed: ${message}` });
-    }
+    const result = await confirmInvoiceDraft(Number(req.params.id), req.body, Number(req.session.userId));
+    if (!result.ok) return res.status(result.status).json(result.body);
+    res.json(result.invoice);
   },
 );
 

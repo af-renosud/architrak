@@ -66,6 +66,7 @@ import signedDevisContractorCopiesRouter from "./signed-devis-contractor-copies"
 import jobsJotterRouter from "./jobs-jotter";
 import documentNotesRouter from "./document-notes";
 import paymentClaimsRouter from "./payment-claims";
+import claimsRouter from "./claims";
 
 // IDOR / Tenancy assumption (single-tenant deployment):
 // ArchiTrak runs as a dedicated single-firm deployment for Renosud
@@ -134,6 +135,7 @@ export async function registerRoutes(
   app.use(marcheDocumentsRouter);
   app.use(certificatsRouter);
   app.use(paymentClaimsRouter);
+  app.use(claimsRouter);
   app.use(certificatArchitectInvoiceRouter);
   app.use(certificatPaymentsRouter);
   app.use(certificatPaymentSuggestionsRouter);

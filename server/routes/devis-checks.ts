@@ -4,7 +4,7 @@ import { storage } from "../storage";
 import { requireAuth } from "../auth/middleware";
 import { validateRequest } from "../middleware/validate";
 import { issueDevisCheckToken, buildPortalUrl, computeTokenExpiry, isTokenExpired } from "../services/devis-checks";
-import { queueDevisCheckBundle, sendCommunication } from "../communications/email-sender";
+import { sendCheckBundle } from "../services/check-bundle-send";
 import { env } from "../env";
 import { buildPortalPayload, renderPortalShell } from "./public-checks";
 import { getDocumentStream } from "../storage/object-storage";
@@ -276,161 +276,15 @@ router.post(
   validateRequest({ params: devisIdParams }),
   async (req, res) => {
     const devisId = Number(req.params.devisId);
-    const userId = req.session?.userId ?? null;
-    const devis = await storage.getDevis(devisId);
-    if (!devis) return res.status(404).json({ message: "Devis not found" });
-    const contractor = await storage.getContractor(devis.contractorId);
-    if (!contractor) return res.status(404).json({ message: "Contractor not found" });
-    if (!contractor.email) {
-      return res.status(409).json({ message: "Contractor has no email on file" });
-    }
-
-    const allChecks = await storage.listDevisChecks(devisId);
-    // Sendable: every unresolved check participates in the bundle, regardless
-    // of whether the ball is currently in the contractor's or the architect's
-    // court. This is what enables follow-up rounds: after the contractor
-    // replies and the architect writes a follow-up message (which flips the
-    // check to awaiting_contractor), clicking Envoyer must include that check
-    // in the next outbound email.
-    const sendable = allChecks.filter(
-      (c) => c.status === "open" || c.status === "awaiting_architect" || c.status === "awaiting_contractor",
-    );
-    if (sendable.length === 0) {
-      return res.status(409).json({ message: "No open checks to send" });
-    }
-
-    // Canonical origin only — never derive portal URL from request Host header
-    // (host-header poisoning would let attackers exfiltrate the portal token
-    // through emails sent from a poisoned hostname).
-    if (!env.PUBLIC_BASE_URL) {
-      return res.status(500).json({ message: "PUBLIC_BASE_URL is not configured" });
-    }
-    const baseUrl = env.PUBLIC_BASE_URL;
-
-    // Dedupe key = stable fingerprint over (sendable check ids + the latest
-    // message revision across those checks). Properties:
-    //   • Same ids + same maxMsgId ⇒ nothing has changed since the last
-    //     dispatch ⇒ retry/double-click is idempotent (sent row short-
-    //     circuits, queued/failed row is reused & retried with refreshed
-    //     body). This is the explicit "no double-sends on retry" guarantee.
-    //   • Architect (or contractor) writes a new message ⇒ maxMsgId bumps
-    //     ⇒ fresh dedupe key ⇒ legitimate follow-up round ⇒ new audit row,
-    //     new email — while still threading via Gmail (the prior round's
-    //     thread/message id is reused via getLatestSentDevisCheckBundle).
-    //   • Architect adds/removes a check ⇒ ids change ⇒ fresh key.
-    const sortedIds = sendable.map((c) => c.id).sort((a, b) => a - b);
-    const maxMsgId = await storage.getMaxMessageIdForChecks(sortedIds);
-    const dedupeKey = `devis-check-bundle:${devisId}:m${maxMsgId}:${sortedIds.join(",")}`;
-
-    // Probe whether this exact bundle was already SUCCESSFULLY sent. If so,
-    // do not rotate the token and do not resend. If a prior attempt is queued
-    // or failed, we'll fall through and retry on the same row — but with a
-    // freshly issued token AND a body rewritten with the new portal URL,
-    // since rotation would otherwise invalidate the URL embedded in the
-    // existing email body.
-    const priorSameBundle = await storage.getProjectCommunicationByDedupeKey(dedupeKey);
-    if (priorSameBundle && priorSameBundle.status === "sent") {
-      return res.json({
-        communicationId: priorSameBundle.id,
-        reused: true,
-        checksSent: sendable.length,
-      });
-    }
-
-    // Freeze the exact draft snapshot before any outbound operation. Row locks
-    // and conditional updates make editing/withdrawing race safely with send.
-    // On delivery failure keep it frozen and retryable, never silently editable.
-    const claimed = await storage.freezeDevisCheckDrafts(sendable);
-    if (!claimed) return res.status(409).json({ message: "Questions changed. Review the latest list before sending." });
-
-    // Issue / rotate a token for the (re-)send. Whether or not an active
-    // token exists we still rotate, because the old raw value is not
-    // recoverable (hash-only storage) and the new email must contain a
-    // working link.
-    const issued = await issueDevisCheckToken({
+    const result = await sendCheckBundle({
       devisId,
-      contractorId: contractor.id,
-      contractorEmail: contractor.email,
-      createdByUserId: userId,
+      checks: await storage.listDevisChecks(devisId),
+      userId: req.session?.userId ?? null,
     });
-    const portalUrl = buildPortalUrl(baseUrl, issued.raw);
-
-    // Pull full line items so the email/portal can show the devis line
-    // position + HT amount alongside the description, not just the bundle
-    // order. This is what lets the contractor cross-reference each question
-    // against a specific line on their devis PDF (see Task #110).
-    const lineItems = await storage.getDevisLineItems(devisId);
-    const lineMap = new Map(lineItems.map((li) => [li.id, li]));
-    const summaries = sendable.map((c) => {
-      const li = c.lineItemId ? lineMap.get(c.lineItemId) ?? null : null;
-      return {
-        query: c.query,
-        lineDescription: li?.description ?? null,
-        lineNumber: li?.lineNumber ?? null,
-        totalHt: li?.totalHt ?? null,
-      };
-    });
-
-    const { communicationId, alreadySent: queueAlreadySent, refreshedBody, refreshedSubject } =
-      await queueDevisCheckBundle({
-        devisId,
-        portalUrl,
-        dedupeKey,
-        checkSummaries: summaries,
-      });
-
-    if (queueAlreadySent) {
-      return res.json({ communicationId, reused: true, checksSent: sendable.length });
-    }
-
-    // Retry path: existing comm row was reused. Rewrite its body (and subject
-    // — defensive, in case a downstream change ever varies it) with the
-    // freshly generated portal URL so the resent email carries a valid link
-    // for the rotated token.
-    if (priorSameBundle && priorSameBundle.status !== "sent") {
-      await storage.updateProjectCommunication(communicationId, {
-        body: refreshedBody,
-        subject: refreshedSubject,
-      });
-    }
-
-    // Look up the most recent prior bundle for this devis so the follow-up
-    // email threads with the contractor's existing conversation in Gmail.
-    const priorThread = await storage.getLatestSentDevisCheckBundle(devisId);
-    try {
-      await sendCommunication(communicationId, {
-        threadId: priorThread?.emailThreadId ?? null,
-        inReplyToMessageId: priorThread?.emailMessageId ?? null,
-        sentByUserId: req.session.userId ?? null,
-      });
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Email send failed";
-      return res.status(502).json({ message: msg });
-    }
-
-    // Audit: write a system message in each check's thread recording dispatch.
-    const sentAt = new Date();
-    const dispatchNote = `Question envoyée à ${contractor.email} le ${sentAt.toLocaleString("fr-FR")}.`;
-    await Promise.all(
-      sendable.map((c) =>
-        storage.createDevisCheckMessage({
-          checkId: c.id,
-          authorType: "system",
-          body: dispatchNote,
-          channel: "email",
-        }),
-      ),
-    );
-
-    // Status was frozen before dispatch. Never overwrite a reply or resolution
-    // that may have arrived while the provider was accepting the email.
-
-    res.json({
-      communicationId,
-      reused: false,
-      checksSent: sendable.length,
-      portalUrl,
-    });
+    if (!result.ok) return res.status(result.status).json({ message: result.message });
+    const { ok: _ok, ...payload } = result;
+    void _ok;
+    res.json(payload);
   },
 );
 
@@ -441,7 +295,8 @@ router.post(
  * dispatch path in /checks/send), so we follow the same pattern here.
  */
 async function auditTokenAction(devisId: number, note: string) {
-  const checks = await storage.listDevisChecks(devisId);
+  // The portal link covers the devis and its claims, so audit every thread.
+  const checks = await storage.listAllChecksForDevis(devisId);
   await Promise.all(
     checks.map((c) =>
       storage.createDevisCheckMessage({

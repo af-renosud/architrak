@@ -106,3 +106,4 @@
 - [Situation to certificate](situation-to-certificate.md) — architect chooses: situation IS the invoice, or link the separate invoice; then invoice-first certificate.
 - [Deposit recovery by progress](deposit-recovery-progress.md) — default rule is proportional to progress on the deposit actually paid; deposit invoices certified as works are auto-reclassified.
 - [To-certify claims projection](payment-claims-projection.md) — list mirrors certificate eligibility rules elsewhere; change both together; final not auto-detected.
+- [Claim workspace](claim-workspace.md) — claim questions share devis_checks (filter invoice_id/situation_id for devis-only); situation key becomes invoice:N after check.

@@ -1066,6 +1066,9 @@ export interface IStorage {
 
   listDevisChecks(devisId: number): Promise<DevisCheck[]>;
   listDevisChecksForProject(projectId: number): Promise<DevisCheck[]>;
+  listAllChecksForDevis(devisId: number): Promise<DevisCheck[]>;
+  listClaimChecks(subject: { invoiceId: number } | { situationId: number }): Promise<DevisCheck[]>;
+  upsertSituationLineCheck(devisId: number, situationId: number, lineItemId: number, query: string, userId: number | null): Promise<DevisCheck>;
 
   getDevisCheck(id: number): Promise<DevisCheck | undefined>;
 
@@ -1223,6 +1226,7 @@ export interface IStorage {
   getProjectCommunicationByDedupeKey(key: string): Promise<ProjectCommunication | undefined>;
 
   getLatestSentDevisCheckBundle(devisId: number): Promise<ProjectCommunication | undefined>;
+  getLatestSentCommunicationByDedupePrefix(prefix: string): Promise<ProjectCommunication | undefined>;
 
   countSentDevisCheckBundles(devisId: number): Promise<number>;
 
@@ -6359,13 +6363,49 @@ export class DatabaseStorage implements IStorage {
   }
 
   async listDevisChecks(devisId: number): Promise<DevisCheck[]> {
+    // Devis questions only: claim questions (invoice / situation) have their
+    // own list and must not appear in, or block, the quotation's review.
+    return db.select().from(devisChecks)
+      .where(and(eq(devisChecks.devisId, devisId), isNull(devisChecks.invoiceId), isNull(devisChecks.situationId)))
+      .orderBy(asc(devisChecks.createdAt));
+  }
+
+  /** Every question about this devis — quotation and claims. Used by the contractor portal. */
+  async listAllChecksForDevis(devisId: number): Promise<DevisCheck[]> {
     return db.select().from(devisChecks).where(eq(devisChecks.devisId, devisId)).orderBy(asc(devisChecks.createdAt));
+  }
+
+  /** Questions about one invoice or one situation. */
+  async listClaimChecks(subject: { invoiceId: number } | { situationId: number }): Promise<DevisCheck[]> {
+    const where = "invoiceId" in subject
+      ? eq(devisChecks.invoiceId, subject.invoiceId)
+      : eq(devisChecks.situationId, subject.situationId);
+    return db.select().from(devisChecks).where(where).orderBy(asc(devisChecks.createdAt));
+  }
+
+  async upsertSituationLineCheck(
+    devisId: number,
+    situationId: number,
+    lineItemId: number,
+    query: string,
+    userId: number | null,
+  ): Promise<DevisCheck> {
+    const [row] = await db
+      .insert(devisChecks)
+      .values({ devisId, situationId, origin: "situation_line", lineItemId, status: "open", query, createdByUserId: userId ?? undefined })
+      .onConflictDoUpdate({
+        target: [devisChecks.situationId, devisChecks.lineItemId],
+        targetWhere: sql`${devisChecks.origin} = 'situation_line' AND ${devisChecks.lineItemId} IS NOT NULL`,
+        set: { updatedAt: new Date() },
+      })
+      .returning();
+    return row;
   }
 
   async listDevisChecksForProject(projectId: number): Promise<DevisCheck[]> {
     const rows = await db.select({ check: devisChecks }).from(devisChecks)
       .innerJoin(devis, eq(devis.id, devisChecks.devisId))
-      .where(eq(devis.projectId, projectId));
+      .where(and(eq(devis.projectId, projectId), isNull(devisChecks.invoiceId), isNull(devisChecks.situationId)));
     return rows.map(row => row.check);
   }
 
@@ -6451,6 +6491,8 @@ export class DatabaseStorage implements IStorage {
       .where(
         and(
           eq(devisChecks.devisId, devisId),
+          isNull(devisChecks.invoiceId),
+          isNull(devisChecks.situationId),
           inArray(devisChecks.status, ["open", "awaiting_contractor", "awaiting_architect"]),
         ),
       );
@@ -6464,6 +6506,8 @@ export class DatabaseStorage implements IStorage {
       .where(
         and(
           eq(devisChecks.devisId, devisId),
+          isNull(devisChecks.invoiceId),
+          isNull(devisChecks.situationId),
           inArray(devisChecks.status, ["awaiting_contractor", "awaiting_architect"]),
         ),
       )
@@ -6645,6 +6689,14 @@ export class DatabaseStorage implements IStorage {
       UPDATE devis_check_tokens AS t
       SET revoked_at = ${now}
       WHERE t.revoked_at IS NULL${filter}
+        -- Keep the portal link alive while a claim question is still waiting
+        -- on either side: the final invoice is often the one being queried.
+        AND NOT EXISTS (
+          SELECT 1 FROM devis_checks c
+          WHERE c.devis_id = t.devis_id
+            AND (c.invoice_id IS NOT NULL OR c.situation_id IS NOT NULL)
+            AND c.status IN ('awaiting_contractor', 'awaiting_architect')
+        )
         AND EXISTS (
           SELECT 1 FROM devis d
           WHERE d.id = t.devis_id
@@ -7167,7 +7219,10 @@ export class DatabaseStorage implements IStorage {
 
   async getLatestSentDevisCheckBundle(devisId: number): Promise<ProjectCommunication | undefined> {
     // We use the dedupeKey prefix to scope to this devis without joining.
-    const prefix = `devis-check-bundle:${devisId}:`;
+    return this.getLatestSentCommunicationByDedupePrefix(`devis-check-bundle:${devisId}:`);
+  }
+
+  async getLatestSentCommunicationByDedupePrefix(prefix: string): Promise<ProjectCommunication | undefined> {
     const rows = await db
       .select()
       .from(projectCommunications)
@@ -7239,6 +7294,8 @@ export class DatabaseStorage implements IStorage {
       .where(
         and(
           inArray(devisChecks.devisId, ids),
+          isNull(devisChecks.invoiceId),
+          isNull(devisChecks.situationId),
           inArray(devisChecks.status, ["open", "awaiting_contractor", "awaiting_architect"]),
         ),
       );

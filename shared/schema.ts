@@ -2543,6 +2543,10 @@ export const devisChecks = pgTable("devis_checks", {
   devisId: integer("devis_id").notNull().references(() => devis.id, { onDelete: "cascade" }),
   origin: text("origin").notNull(),
   lineItemId: integer("line_item_id").references(() => devisLineItems.id, { onDelete: "set null" }),
+  /** Claim questions: set when the question is about an invoice or a situation
+   *  rather than the quotation itself. Devis questions leave both null. */
+  invoiceId: integer("invoice_id").references(() => invoices.id, { onDelete: "cascade" }),
+  situationId: integer("situation_id").references(() => situations.id, { onDelete: "cascade" }),
   status: text("status").notNull().default("open"),
   query: text("query").notNull(),
   resolutionNote: text("resolution_note"),
@@ -2557,9 +2561,20 @@ export const devisChecks = pgTable("devis_checks", {
   uniqueIndex("devis_checks_line_item_unique_idx")
     .on(table.devisId, table.lineItemId)
     .where(sql`${table.origin} = 'line_item' AND ${table.lineItemId} IS NOT NULL`),
+  uniqueIndex("devis_checks_situation_line_unique_idx")
+    .on(table.situationId, table.lineItemId)
+    .where(sql`${table.origin} = 'situation_line' AND ${table.lineItemId} IS NOT NULL`),
+  index("devis_checks_invoice_id_idx").on(table.invoiceId),
+  index("devis_checks_situation_id_idx").on(table.situationId),
   check(
     "devis_checks_origin_check",
-    sql`${table.origin} IN ('line_item', 'general')`,
+    sql`${table.origin} IN ('line_item', 'general', 'situation_line')`,
+  ),
+  check(
+    "devis_checks_claim_subject_check",
+    sql`NOT (${table.invoiceId} IS NOT NULL AND ${table.situationId} IS NOT NULL)
+      AND (${table.origin} <> 'situation_line' OR ${table.situationId} IS NOT NULL)
+      AND (${table.origin} <> 'line_item' OR (${table.invoiceId} IS NULL AND ${table.situationId} IS NULL))`,
   ),
   check(
     "devis_checks_status_check",
@@ -2590,6 +2605,30 @@ export const devisCheckMessages = pgTable("devis_check_messages", {
     sql`${table.channel} IN ('portal', 'email', 'system')`,
   ),
 ]);
+
+/**
+ * Append-only audit of the claim workspace's "Claim checked" action: which
+ * claim, which saved version the architect approved, the steps it ran
+ * (situation confirm, invoice record/link, invoice confirm/approve) and any
+ * reason given for going ahead with unresolved contractor questions.
+ */
+export const claimCheckEvents = pgTable("claim_check_events", {
+  id: serial("id").primaryKey(),
+  projectId: integer("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+  claimKey: text("claim_key").notNull(),
+  devisId: integer("devis_id").notNull().references(() => devis.id, { onDelete: "cascade" }),
+  invoiceId: integer("invoice_id").references(() => invoices.id, { onDelete: "set null" }),
+  situationId: integer("situation_id").references(() => situations.id, { onDelete: "set null" }),
+  version: text("version").notNull(),
+  steps: jsonb("steps").$type<string[]>().notNull(),
+  openQuestionsReason: text("open_questions_reason"),
+  userId: integer("user_id").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).default(sql`now()`).notNull(),
+}, (table) => [
+  index("claim_check_events_claim_idx").on(table.claimKey),
+  index("claim_check_events_devis_idx").on(table.devisId),
+]);
+export type ClaimCheckEvent = typeof claimCheckEvents.$inferSelect;
 
 export const devisCheckTokens = pgTable("devis_check_tokens", {
   id: serial("id").primaryKey(),

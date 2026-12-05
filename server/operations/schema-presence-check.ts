@@ -70,6 +70,16 @@ export interface MigrationArtifact {
  * migration. Set the flag on every new data-only DML backfill.
  */
 export const MIGRATION_ARTIFACTS: readonly MigrationArtifact[] = [
+  { tag: "0164_claim_questions_and_checks", artifact: { kind: "all", artifacts: [
+    { kind: "column", table: "devis_checks", column: "invoice_id" },
+    { kind: "column", table: "devis_checks", column: "situation_id" },
+    { kind: "constraint", table: "devis_checks", constraint: "devis_checks_invoice_id_invoices_id_fk" },
+    { kind: "constraint", table: "devis_checks", constraint: "devis_checks_situation_id_situations_id_fk" },
+    { kind: "constraint", table: "devis_checks", constraint: "devis_checks_claim_subject_check" },
+    { kind: "index", index: "devis_checks_situation_line_unique_idx" },
+    { kind: "table", table: "claim_check_events" },
+    { kind: "constraint", table: "claim_check_events", constraint: "claim_check_events_devis_id_devis_id_fk" },
+  ] } },
   { tag: "0163_inbox_cleanup", artifact: { kind: "data_only", reason: "one-shot removal of 32 owner-reviewed parked/duplicate inbox cards by explicit id, guarded per row; no schema change", rerunnable: true } },
   { tag: "0162_document_notes", artifact: { kind: "all", artifacts: [
     { kind: "table", table: "document_notes" },

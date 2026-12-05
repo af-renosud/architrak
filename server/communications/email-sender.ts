@@ -1271,6 +1271,8 @@ export async function queueDevisCheckBundle(opts: {
     lineNumber: number | null;
     totalHt: string | null;
   }>;
+  /** Set for questions about an invoice or a situation rather than the devis itself. */
+  claimSubject?: { kind: "facture" | "situation"; label: string };
 }): Promise<{
   communicationId: number;
   alreadySent: boolean;
@@ -1285,7 +1287,11 @@ export async function queueDevisCheckBundle(opts: {
   if (!contractor) throw new Error("Contractor not found");
 
   const refLabel = devis.devisNumber || devis.devisCode;
-  const subject = `Questions sur le devis ${refLabel} — ${project.name}`;
+  const claim = opts.claimSubject;
+  const claimNoun = claim ? (claim.kind === "facture" ? `la facture ${claim.label}` : `la situation ${claim.label}`) : null;
+  const subject = claimNoun
+    ? `Questions sur ${claimNoun} (devis ${refLabel}) — ${project.name}`
+    : `Questions sur le devis ${refLabel} — ${project.name}`;
 
   const itemLines = opts.checkSummaries
     .map((c) => {
@@ -1295,7 +1301,9 @@ export async function queueDevisCheckBundle(opts: {
     .join("\n\n");
 
   const greeting = `Bonjour ${contractor.name},`;
-  const intro = `Nous avons quelques questions concernant votre devis ${refLabel} pour le projet « ${project.name} ».`;
+  const intro = claimNoun
+    ? `Nous avons quelques questions concernant ${claimNoun} (devis ${refLabel}) pour le projet « ${project.name} ».`
+    : `Nous avons quelques questions concernant votre devis ${refLabel} pour le projet « ${project.name} ».`;
   const portalNote = `Merci de répondre directement via l'espace dédié (les réponses par email ne sont pas suivies) :\n${opts.portalUrl}`;
   const signoff = `Cordialement,\nL'équipe Renosud`;
 

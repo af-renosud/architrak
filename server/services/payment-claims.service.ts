@@ -150,15 +150,17 @@ export function projectPaymentClaims(input: PaymentClaimsInput): PaymentClaimsRe
   // the invoice's own pair, exactly as the certificate derivation does.
   const invoiceAmounts = new Map<string, { amountHt: string; amountTtc: string }>();
 
-  function base(d: ClaimDevis) {
+  // Invoice claims belong to the invoice's own contractor (a quotation may be
+  // reassigned without its invoices), exactly as the certificate derivation groups them.
+  function base(d: ClaimDevis, contractorId: number = d.contractorId) {
     const project = projectById.get(d.projectId);
-    const contractor = contractorById.get(d.contractorId);
+    const contractor = contractorById.get(contractorId);
     if (!project) return null;
     return {
       projectId: project.id,
       projectName: project.name,
       projectCode: project.code,
-      contractorId: d.contractorId,
+      contractorId,
       contractorName: contractor?.name ?? "Unknown contractor",
       devisId: d.id,
       devisLabel: devisLabel(d),
@@ -224,7 +226,7 @@ export function projectPaymentClaims(input: PaymentClaimsInput): PaymentClaimsRe
   for (const inv of input.invoices) {
     const d = devisById.get(inv.devisId);
     if (!d || isVoidDevis(d)) continue;
-    const b = base(d);
+    const b = base(d, inv.contractorId);
     if (!b) continue;
     if (d.acompteInvoiceId === inv.id) continue; // handled as the deposit claim
     if (!OPEN_INVOICE_STATUSES.has(inv.status) || inv.datePaid != null) continue;
@@ -368,7 +370,10 @@ export async function listPaymentClaims(opts: { projectId?: number } = {}): Prom
     ? await db.select({ invoiceId: certificatSources.invoiceId, situationId: certificatSources.situationId })
       .from(certificatSources).where(inArray(certificatSources.certificatId, liveCertIds))
     : [];
-  const contractorIds = Array.from(new Set(devisRows.map((d) => d.contractorId)));
+  const contractorIds = Array.from(new Set([
+    ...devisRows.map((d) => d.contractorId),
+    ...invoiceRows.map((i) => i.contractorId),
+  ]));
   const contractorRows = contractorIds.length
     ? await db.select({ id: contractors.id, name: contractors.name, archidocPartnerType: contractors.archidocPartnerType })
       .from(contractors).where(inArray(contractors.id, contractorIds))

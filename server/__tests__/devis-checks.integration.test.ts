@@ -28,6 +28,7 @@ const { state, storageSpy } = vi.hoisted(() => {
     getProject: vi.fn(async (id: number) => state.projects.find((p) => p.id === id)),
     getDevisLineItems: vi.fn(async (_devisId: number) => state.lineItems.filter((li) => li.devisId === _devisId)),
     listDevisChecks: vi.fn(async (devisId: number) => state.checks.filter((c) => c.devisId === devisId)),
+    listAllChecksForDevis: vi.fn(async (devisId: number) => state.checks.filter((c) => c.devisId === devisId)),
     countAwaitingArchitectInbox: vi.fn(async () =>
       state.checks.filter((c) => c.status === "awaiting_architect").length,
     ),
@@ -65,6 +66,10 @@ const { state, storageSpy } = vi.hoisted(() => {
     createProjectCommunication: vi.fn(async (data: any) => { const r = { id: nid(), emailThreadId: null, emailMessageId: null, ...data }; state.comms.push(r); return r; }),
     updateProjectCommunication: vi.fn(async (id: number, data: any) => {
       const r = state.comms.find((c) => c.id === id); if (!r) return undefined; Object.assign(r, data); return r;
+    }),
+    getLatestSentCommunicationByDedupePrefix: vi.fn(async (prefix: string) => {
+      const sent = state.comms.filter((c) => c.dedupeKey.startsWith(prefix) && c.status === "sent");
+      return sent[sent.length - 1];
     }),
     getLatestSentDevisCheckBundle: vi.fn(async (devisId: number) => {
       const prefix = `devis-check-bundle:${devisId}:`;

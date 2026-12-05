@@ -26,6 +26,9 @@ export interface PortalDataPayload {
     lineNumber: number | null;
     totalHt: string | null;
     locatorContext?: { previousDescription: string | null; nextDescription: string | null };
+    /** Set for questions about an invoice or a situation ("Facture FA-12",
+     *  "Situation n°3"); null for questions about the devis itself. */
+    subject: string | null;
     /** 1-indexed PDF page where this question's devis line appears, if
      *  known. Powers the click-to-jump-in-PDF affordance (Task #111). */
     pdfPageHint: number | null;
@@ -50,8 +53,20 @@ export interface PortalDataPayload {
 export async function buildPortalPayload(devis: Devis): Promise<PortalDataPayload | null> {
   const project = await storage.getProject(devis.projectId);
   const contractor = await storage.getContractor(devis.contractorId);
-  const checks = await storage.listDevisChecks(devis.id);
+  // The portal covers the devis and its claims (invoices, situations).
+  const checks = await storage.listAllChecksForDevis(devis.id);
   const lineItems = await storage.getDevisLineItems(devis.id);
+  const hasClaimChecks = checks.some((c) => c.invoiceId != null || c.situationId != null);
+  const [invoiceRows, situationRows] = hasClaimChecks
+    ? await Promise.all([storage.getInvoicesByDevis(devis.id), storage.getSituationsByDevis(devis.id)])
+    : [[], []];
+  const invoiceLabel = new Map(invoiceRows.map((i) => [i.id, `Facture ${i.invoiceNumber}`]));
+  const situationLabel = new Map(situationRows.map((s) => [s.id, `Situation n°${s.situationNumber}`]));
+  const subjectOf = (c: DevisCheck): string | null => {
+    if (c.invoiceId != null) return invoiceLabel.get(c.invoiceId) ?? "Facture";
+    if (c.situationId != null) return situationLabel.get(c.situationId) ?? "Situation";
+    return null;
+  };
   const lineMap = new Map(lineItems.map((li) => [li.id, li]));
   const orderedLines = [...lineItems].sort((a, b) => a.lineNumber - b.lineNumber);
 
@@ -61,10 +76,12 @@ export async function buildPortalPayload(devis: Devis): Promise<PortalDataPayloa
       .map(async (c: DevisCheck) => {
         const li = c.lineItemId ? lineMap.get(c.lineItemId) ?? null : null;
         const index = li ? orderedLines.findIndex(l => l.id === li.id) : -1;
+        const subject = subjectOf(c);
         return {
           id: c.id,
           status: c.status,
           query: c.query,
+          subject,
           lineDescription: li?.description ?? null,
           lineNumber: li?.lineNumber ?? null,
           totalHt: li?.totalHt ?? null,
@@ -72,8 +89,9 @@ export async function buildPortalPayload(devis: Devis): Promise<PortalDataPayloa
             previousDescription: index > 0 ? orderedLines[index - 1].description : null,
             nextDescription: index >= 0 ? orderedLines[index + 1]?.description ?? null : null,
           },
-          pdfPageHint: li?.pdfPageHint ?? null,
-          pdfBbox: li?.pdfBbox ?? null,
+          // The portal PDF is the devis: no locate-in-PDF for claim questions.
+          pdfPageHint: subject ? null : li?.pdfPageHint ?? null,
+          pdfBbox: subject ? null : li?.pdfBbox ?? null,
           messages: (await storage.listDevisCheckMessages(c.id)).map((m) => ({
             id: m.id,
             authorType: m.authorType,
@@ -341,6 +359,7 @@ export function renderPortalShell(opts:
   main { max-width: 880px; margin: 0 auto; padding: 24px; padding-bottom: 80px; }
   .check { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; margin-bottom: 16px; padding: 16px; }
   .check h3 { margin: 0 0 8px; font-size: 14px; color: #475569; font-weight: 600; }
+  .subject-badge { display: inline-block; background: #fef3c7; color: #92400e; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; padding: 2px 8px; border-radius: 9999px; margin-right: 6px; }
   .line-badge { display: inline-block; background: #eef2ff; color: #3730a3; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; padding: 2px 8px; border-radius: 9999px; margin-right: 4px; }
   .line-amount { color: #64748b; font-weight: 500; font-size: 12px; margin-left: 4px; }
   .pdf-jump { display: inline-block; margin-top: 8px; background: transparent; color: #1d4ed8; border: 1px solid #bfdbfe; padding: 4px 10px; font-size: 12px; font-weight: 500; border-radius: 4px; cursor: pointer; }
@@ -464,6 +483,9 @@ function render(data) {
       // consistent with the email body formatter formatCheckHead).
       head = "Question générale";
     }
+    if (c.subject) {
+      head = '<span class="subject-badge" data-testid="badge-subject-' + c.id + '">' + escapeHtml(c.subject) + '</span>' + head;
+    }
     const msgs = c.messages.map((m) => {
       const author = m.authorType === "contractor" ? (m.authorName || "Vous") : "Renosud";
       return '<div class="msg msg-' + m.authorType + '"><div class="msg-meta">' + escapeHtml(author) + '</div>' + escapeHtml(m.body) + '</div>';
@@ -482,7 +504,7 @@ function render(data) {
     // button as a JSON payload so the click handler can also draw the
     // highlight rectangle on top of the rendered page. Bbox absent → the
     // page-level scroll fallback from Task #111 is used.
-    const jumpButton = (data.devis.hasPdf && c.lineNumber != null)
+    const jumpButton = (data.devis.hasPdf && c.lineNumber != null && !c.subject)
       ? '<button type="button" class="pdf-jump" data-jump-page="' + (c.pdfPageHint || 1) + '"'
         + ' data-locate-check="' + c.id + '"'
         + ' data-testid="button-jump-page-' + c.id + '">Localiser dans le PDF</button>'

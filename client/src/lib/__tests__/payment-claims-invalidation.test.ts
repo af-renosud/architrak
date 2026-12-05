@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { queryClient } from "../queryClient";
+import { apiRequest, queryClient } from "../queryClient";
 
 describe("To certify list freshness", () => {
   afterEach(() => queryClient.clear());
@@ -20,6 +20,20 @@ describe("To certify list freshness", () => {
     expect(state("/api/payment-claims")).toBe(true);
     expect(state("/api/payment-claims?projectId=9")).toBe(true);
     expect(state("/api/certificats/unsent")).toBe(false);
+  });
+
+  it("refreshes after a direct write outside a mutation (bulk actions, chained creation)", async () => {
+    queryClient.setQueryData(["/api/payment-claims"], { groups: [], totals: { toCheck: 0, checked: 0 } });
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => new Response("{}", { status: 200 })) as typeof fetch;
+    try {
+      await apiRequest("GET", "/api/invoices/1");
+      expect(queryClient.getQueryState(["/api/payment-claims"])?.isInvalidated).toBe(false);
+      await apiRequest("POST", "/api/invoices/1/discard", { reason: "x" });
+      expect(queryClient.getQueryState(["/api/payment-claims"])?.isInvalidated).toBe(true);
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 
   it("does not refresh after a failed mutation", async () => {

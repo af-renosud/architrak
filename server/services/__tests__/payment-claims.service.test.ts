@@ -227,6 +227,19 @@ describe("projectPaymentClaims", () => {
     expect(res.groups[0].notes.join(" ")).toMatch(/ArchiDoc/);
   });
 
+  it("files an invoice under its own contractor when the Devis was reassigned", () => {
+    const res = projectPaymentClaims(input({
+      contractors: [
+        { id: 10, name: "Maçon SARL", archidocPartnerType: "contractor" },
+        { id: 30, name: "Nouveau Maçon", archidocPartnerType: "contractor" },
+      ],
+      devis: [devis(1, { contractorId: 30 })],
+      invoices: [invoice(5, 1), invoice(6, 1, { contractorId: 30 })],
+    }));
+    const byContractor = Object.fromEntries(res.groups.map((g) => [g.contractorName, g.claims.map((c) => c.key)]));
+    expect(byContractor).toEqual({ "Maçon SARL": ["invoice:5"], "Nouveau Maçon": ["invoice:6"] });
+  });
+
   it("ignores records of projects outside scope (archived)", () => {
     expect(all({
       projects: [],

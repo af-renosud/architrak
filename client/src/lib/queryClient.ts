@@ -46,6 +46,9 @@ export async function apiRequest(
   });
 
   await throwIfResNotOk(res);
+  // Writes made outside a useMutation (bulk actions, chained creation calls)
+  // must also refresh the "To certify" list.
+  if (method.toUpperCase() !== "GET") void invalidatePaymentClaims();
   return res;
 }
 

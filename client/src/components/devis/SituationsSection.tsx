@@ -26,7 +26,7 @@ import {
 } from "./money-card-styles";
 import { LinkifiedText } from "@/components/ui/linkified-text";
 
-interface SituationReviewLine {
+export interface SituationReviewLine {
   id: number;
   devisLineItemId: number;
   lineNumber: number;
@@ -50,7 +50,7 @@ interface SituationDocumentCheck {
   unmatchedDocumentLines: { description: string; percentComplete: number | null; total: number | null }[];
 }
 
-interface SituationReview {
+export interface SituationReview {
   situation: Situation;
   lines: SituationReviewLine[];
   documentCheck?: SituationDocumentCheck;
@@ -67,7 +67,7 @@ function totalMismatch(review: SituationReview): { lines: number; document: numb
   return differs(document, cumulative) && differs(document, net) ? { lines: cumulative, document } : null;
 }
 
-function DocumentReconciliation({ review, situationId }: { review: SituationReview; situationId: number }) {
+export function DocumentReconciliation({ review, situationId }: { review: SituationReview; situationId: number }) {
   const mismatch = totalMismatch(review);
   const unmatched = review.documentCheck?.unmatchedDocumentLines ?? [];
   if (!mismatch && unmatched.length === 0) {
@@ -108,14 +108,22 @@ const FLAG_LABELS: Record<string, { label: string; title: string }> = {
   claim_on_rejected: { label: "Ligne rejetée", title: "Progress claimed on a line rejected during devis review" },
 };
 
-function SituationLineRow({
+export function SituationLineRow({
   line,
   onUpdate,
   disabled,
+  preTicked = false,
+  onAsk,
+  openQuestion = false,
 }: {
   line: SituationReviewLine;
   onUpdate: (data: Record<string, string>) => Promise<unknown>;
   disabled: boolean;
+  /** Claim workspace: the claimed % matches, so the line is ticked until the architect changes it. */
+  preTicked?: boolean;
+  /** Claim workspace: write a contractor question on this line (same as the devis line flag). */
+  onAsk?: () => void;
+  openQuestion?: boolean;
 }) {
   const status = line.checkStatus || "unchecked";
   const notes = line.checkNotes || "";
@@ -153,6 +161,16 @@ function SituationLineRow({
                 </span>
               );
             })}
+            {preTicked && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[9px] font-bold uppercase tracking-widest" title="Claimed % matches; ticked for you. Click the green box to untick." data-testid={`badge-preticked-${line.id}`}>
+                <Check size={9} /> Matches
+              </span>
+            )}
+            {openQuestion && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[9px] font-bold uppercase tracking-widest" data-testid={`badge-line-question-${line.id}`}>
+                Question
+              </span>
+            )}
           </div>
         </td>
         <td className="py-1.5 px-2 text-[11px] text-right font-medium"><Amount value={parseFloat(line.totalHt)} denomination="HT" /></td>
@@ -224,6 +242,17 @@ function SituationLineRow({
             >
               <FileText size={11} />
             </button>
+            {onAsk && (
+              <button
+                className="h-6 px-1.5 rounded-md border border-amber-300 text-amber-800 text-[9px] font-bold uppercase tracking-widest hover:bg-amber-50 disabled:opacity-50"
+                onClick={onAsk}
+                disabled={disabled}
+                title="Ask the contractor about this line"
+                data-testid={`button-situation-line-ask-${line.id}`}
+              >
+                Ask
+              </button>
+            )}
           </div>
         </td>
       </tr>

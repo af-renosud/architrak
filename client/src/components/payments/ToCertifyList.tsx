@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { Amount } from "@/components/ui/amount";
+import { claimLink } from "@/components/claims/claim-check-model";
 import { PAYMENT_CLAIMS_PATH } from "@/lib/queryClient";
 import { DashboardDisclosure, DashboardQueryState } from "@/components/dashboard/DashboardDisclosure";
 import type { PaymentClaim, PaymentClaimGroup, PaymentClaimsResponse, PaymentClaimType } from "@shared/payment-claims";
@@ -27,7 +28,7 @@ function ClaimRow({ claim }: { claim: PaymentClaim }) {
         {checked ? "Claim checked" : "To check"}
       </span>
       <div className="min-w-0 flex-1">
-        <Link href={claim.href} className="text-xs font-semibold text-foreground hover:underline" data-testid={`link-payment-claim-${claim.key}`}>
+        <Link href={claimLink(claim)} className="text-xs font-semibold text-foreground hover:underline" data-testid={`link-payment-claim-${claim.key}`}>
           {claim.documentLabel}
         </Link>
         <p className="text-[11px] text-muted-foreground">
@@ -81,8 +82,9 @@ function GroupBlock({ group, showProject }: { group: PaymentClaimGroup; showProj
 }
 
 /**
- * Read-only "To certify" list: every open request for money in one place.
- * Rows open the existing screens where the work is done today.
+ * "To certify" list: every open request for money in one place.
+ * Deposit and progress rows open the claim workspace (check → certificate →
+ * issue and send); final and supplier rows keep their existing screens.
  */
 export function ToCertifyList({ projectId }: { projectId?: number }) {
   const url = projectId != null ? `${PAYMENT_CLAIMS_PATH}?projectId=${projectId}` : PAYMENT_CLAIMS_PATH;
