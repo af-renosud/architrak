@@ -1,0 +1,194 @@
+# Payment workflow audit: situations, invoices, certificates
+
+Audited 5 December 2026. Report only: no application behaviour was changed.
+Scope: everything that happens after a quotation is signed, up to the moment a
+certificate is issued and paid. Quotation processing is out of scope; it works
+well and is the reference for quality.
+
+## 1. The job, stated once
+
+A contractor asks to be paid. The architect must check the claim, certify the
+right amount, and send the payment instruction to the client, **quickly and
+precisely**. Everything in this part of the app should serve that sentence.
+
+## 2. Verdict
+
+The **financial engine is sound** and should be kept: server-computed figures,
+the deductions calculation (retenue, prorata, deposit recovery, TVA, PV/MV),
+the issuance seal, the record of which documents each certificate covers,
+locking against double-certification, and the payment ledger.
+
+The **workflow built on top of it is the problem**. It is organised around
+document types (situation, invoice, deposit, certificate) rather than around
+the one thing the architect is doing: *processing a payment claim*. Each
+earlier rework added a new path beside the old ones without removing any, so
+the number of routes, screens and states has grown with each attempt.
+
+## 3. Findings
+
+### F1. One payment = five records, each with its own life cycle
+
+| Record | States the architect drives | Where |
+|---|---|---|
+| Situation | draft → confirmed, plus separate "source confirmed", plus per-line % review, plus "is the invoice" / "link invoice" | Quotation › Situations section |
+| Invoice | draft → *confirm* → pending → *approve* → approved (and a separate paid date that blocks certification) | Payments › Factures |
+| Deposit (on the quotation) | none → pending → invoiced → paid → applied | Quotation card + deposit buttons |
+| Certificate | draft → *mark Ready* → ready → *send* (seal) → sent → paid; superseded via reissue | Certificats page **and** project Payments › Certificats |
+| Payment | ledger entries, email-detected suggestions to confirm or dismiss | Certificate dialog, Inbox › Messages, Today |
+
+About **17 states** and **4–5 separate "yes, this is right" clicks on
+different screens** before one payment instruction leaves the office (for a
+situation: confirm the lines → choose "is the invoice" → approve the invoice →
+create the certificate → mark it Ready → send).
+
+### F2. Too many doors into the same room
+
+- **7 ways to create a certificate**: per-invoice button in Factures; multi-select
+  in Factures; "New certificate" on the Certificats page; "New certificate" in
+  the project's Payments tab; the certificate panel inside the quotation; the
+  per-situation "Create certificate"; the deposit button on the quotation. Plus
+  indirect creators: deposit confirmation from the Inbox, reissue, "link
+  existing certificate", request resolution.
+- **6 places to send**: Certificats page, project tab (two buttons),
+  certificate dialog, quotation certificate panel, Today "awaiting dispatch".
+- **Two separate certificate screens**: the global Certificats page and the
+  project Payments › Certificats tab each have their own list and their own
+  creation form.
+- Backend: 20 certificate routes, 15 invoice routes, 15 situation routes, 4
+  deposit routes. `server/routes/certificats.ts` alone is 2,662 lines.
+
+### F3. The flow bounces between screens
+
+"New certificate" opens a chooser whose main button ("Certify invoices") sends
+the user to the Factures tab to start again. "Review invoices" goes to Factures.
+The situation's "Create certificate" goes elsewhere again. Each jump loses
+context: which contractor, which claim, why.
+
+### F4. Special cases are separate pipelines, so they create dead ends
+
+Deposit without invoice, deposit with invoice, deposit confirmed from the
+Inbox, supplier direct payment, final certificate (solde) with retenue release
+and PV gate, reissue, late invoice association, disputed-amount resolution,
+and the manual exception each have their own endpoint and their own
+eligibility rules. When one rule refers to another path ("use the invoice
+path"), and that path refuses the case, the user is stuck. **FD00000151 was exactly
+this**: the deposit route required "pending", the invoice route refused deposit
+invoices, and the screens hid the invoice.
+
+### F5. Hidden consequences
+
+- Approving an invoice also creates the architect's fee entries (honoraires).
+- Issuing a certificate silently moves the deposit state to "paid".
+- An invoice with a paid date can no longer be certified.
+- The deposit recovery on a later certificate depends on whether the deposit was
+  certified via an invoice or without one.
+
+None of these are wrong, but none of them are visible at the moment the user
+acts.
+
+### F6. No single "what do I have to do" list
+
+Work waiting for the architect is spread across: Inbox (new documents),
+Factures (invoices to confirm/approve), quotation cards (situations, deposit
+reminders), Certificats (drafts, Ready), Today (awaiting dispatch, payment
+suggestions). There is no one list of "claims waiting for a certificate".
+
+## 4. Target architecture
+
+### 4.1 One concept: the payment claim
+
+Every request for money becomes **one claim** with one life cycle, whatever
+the paper looks like:
+
+| The contractor sent… | Claim type (auto-detected) |
+|---|---|
+| Facture d'acompte, or nothing (deposit due on the signed devis) | Deposit |
+| Invoice, situation, or a situation that is its own invoice | Progress |
+| Final invoice / décompte | Final (solde) |
+| Supplier invoice | Supplier direct payment |
+
+Situation, invoice and deposit records remain in the database as **evidence**;
+the architect no longer manages them as separate objects.
+
+### 4.2 One list
+
+**"To certify"**: one list of every open claim, shown on Today (all projects) and
+in the project's Payments tab (filtered). Each row: contractor, quotation, claim
+type, amount, what is missing (if anything). This replaces the scattered
+prompts in F6. Every other screen (quotation money section, Factures,
+Situations) shows status and a link into the claim. They no longer have
+their own buttons for this.
+
+### 4.3 One workspace, three fixed steps
+
+Clicking a claim opens the same workspace every time:
+
+1. **Check the claim.** The PDF sits beside the extracted figures; for situations,
+   the line-by-line % sits beside the quotation. One "Claim checked" action
+   replaces situation confirm + "is the invoice" + invoice confirm + invoice
+   approve. Fee entries are created here and this is shown on screen.
+2. **Check the certificate.** A server-computed preview: works to date, PV/MV,
+   retenue, prorata, deposit recovery, TVA, net to pay HT/TTC, banking check.
+   Anything missing is listed **with its fix in place** (e.g. "Acompte not set
+   up: set it up here"), never "go to another path".
+3. **Issue and send.** Seal, PDF, email, optional architect invoice attachment, in one
+   action. The separate "mark Ready" step disappears.
+
+Afterwards: **issued = payable** (existing policy). Payment is tracked passively;
+email-detected payments are confirmed with one click; chasing happens only by
+exception.
+
+### 4.4 States, reduced
+
+- Claim: **To check → Checked → Certified**.
+- Certificate: **Draft → Issued → Paid** (plus Superseded for reissue).
+
+Down from ~17 to 6 visible states. Internal columns can stay for audit; the
+user sees only these.
+
+### 4.5 Exceptions live inside the workspace
+
+Manual certificate (with reason), reissue, late invoice association, disputed
+amount, final certificate with retenue release: these become actions **inside**
+the claim or certificate workspace, under "Other actions", using the same
+three steps. They no longer have their own doors.
+
+### 4.6 What is kept, changed and retired
+
+| Keep (engine) | Change (orchestration) | Retire (after migration) |
+|---|---|---|
+| Deductions calculation, TVA authority, seal, certificate sources, advisory locks, payment ledger, reissue chain, IBAN gate, PV gate | One claim service in front of the existing create/seal services; one claim list endpoint; one workspace UI | Per-invoice and multi-select creation in Factures; the separate creation dialog in the project Certificats tab; quotation certificate panel buttons; situation "create certificate"; separate deposit routes and buttons; the "Ready" step |
+
+## 5. Risks and how to contain them
+
+- **Money correctness**: the new layer calls the existing calculation and seal
+  services; no figure is recomputed in a new place. The existing test suite stays the
+  safety net, plus scenario tests per claim type (deposit with or without an
+  invoice, situation, multi-invoice, final, supplier).
+- **Existing records**: issued certificates are never touched. Open invoices,
+  situations and deposits are mapped into claims by a read-only projection
+  first; old screens are retired only after the new list shows the same work.
+- **Half-done again**: the plan ends with an explicit removal phase and a
+  check that no old entry point remains.
+
+## 6. Decisions needed from the architect
+
+1. **Merge invoice "confirm" and "approve" into one "Claim checked"?** Recommended: yes.
+2. **Drop the "Ready" step** so that issuing and sending is one action? Recommended: yes.
+3. **Grouping**: if a contractor has several checked claims, should they go on one
+   certificate by default, or one certificate per claim? Recommended: group
+   by default, untick to split.
+4. **Situations**: is the line-by-line % review always required, or only when the
+   claimed amount differs from expectations? Recommended: always shown,
+   pre-approved where it matches, so only differences need attention.
+5. **Where the list lives**: Today (all projects) plus the project Payments tab.
+   Should the separate Certificats page become the history/archive only?
+   Recommended: yes.
+
+## 7. Suggested delivery phases (to plan after decisions)
+
+1. Claim projection and the "To certify" list (read-only, beside today's screens).
+2. The claim workspace (check → certificate → issue and send) for progress and
+   deposit claims.
+3. Final, supplier and exception actions inside the workspace.
+4. Retire the old entry points, routes and states; final consistency check.
