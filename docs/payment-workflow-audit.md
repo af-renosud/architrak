@@ -187,6 +187,13 @@ three steps. They no longer have their own doors.
   the claim is already correct, and one explicit, visible approval of the saved
   version. The claim check reuses the quotation review components rather than
   building a new viewer.
+- **Contractor questions must exist on factures and situations, as on the devis.**
+  Today they do not: the devis lets the architect flag a line, write a
+  question (or a general question), send it with "Envoyer à l'entreprise"
+  (email + contractor portal), and follow the replies. That system is tied to
+  quotation lines only; the invoice and situation screens have no way to
+  message the contractor. The claim check will reuse the same question system,
+  editor and portal.
 - **Nothing useful is removed without the architect's sign-off.** Before any
   old screen, button, route or state is retired, a list of what would be
   removed, and what replaces each item, is presented for approval. Until then,
