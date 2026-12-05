@@ -171,19 +171,26 @@ three steps. They no longer have their own doors.
 - **Half-done again**: the plan ends with an explicit removal phase and a
   check that no old entry point remains.
 
-## 6. Decisions needed from the architect
+## 6. Decisions (answered by the architect, 5 December 2026)
 
-1. **Merge invoice "confirm" and "approve" into one "Claim checked"?** Recommended: yes.
-2. **Drop the "Ready" step** so that issuing and sending is one action? Recommended: yes.
-3. **Grouping**: if a contractor has several checked claims, should they go on one
-   certificate by default, or one certificate per claim? Recommended: group
-   by default, untick to split.
-4. **Situations**: is the line-by-line % review always required, or only when the
-   claimed amount differs from expectations? Recommended: always shown,
-   pre-approved where it matches, so only differences need attention.
-5. **Where the list lives**: Today (all projects) plus the project Payments tab.
-   Should the separate Certificats page become the history/archive only?
-   Recommended: yes.
+1. Invoice "confirm" and "approve" merge into one **"Claim checked"**. Yes.
+2. The separate **"Ready"** step is dropped; issuing and sending is one action. Yes.
+3. Several checked claims from one contractor go on **one certificate by default**, with an option to split. Yes.
+4. Situation line-by-line % review is **always shown**, with lines matching the quotation already ticked so only differences need attention. Yes.
+5. The Certificats page becomes **history/archive only**; work happens in the "To certify" list. Yes.
+
+### Binding constraints from the architect
+
+- **The visual check of a facture or situation must work like the devis check**, which is effective: original PDF beside the
+  figures (same viewer and layout as the quotation review), corrections in place,
+  problems listed with a link to the exact line/field, no fabricated edits when
+  the claim is already correct, and one explicit, visible approval of the saved
+  version. The claim check reuses the quotation review components rather than
+  building a new viewer.
+- **Nothing useful is removed without the architect's sign-off.** Before any
+  old screen, button, route or state is retired, a list of what would be
+  removed, and what replaces each item, is presented for approval. Until then,
+  old paths stay working alongside the new flow.
 
 ## 7. Suggested delivery phases (to plan after decisions)
 
@@ -191,4 +198,4 @@ three steps. They no longer have their own doors.
 2. The claim workspace (check → certificate → issue and send) for progress and
    deposit claims.
 3. Final, supplier and exception actions inside the workspace.
-4. Retire the old entry points, routes and states; final consistency check.
+4. Present the retirement list for sign-off; remove only the approved items; final consistency check.
