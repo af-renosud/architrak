@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { db } from "../db";
-import { claimCheckEvents, contractors, devis, invoices, projects, users } from "@shared/schema";
+import { certificats, claimCheckEvents, contractors, devis, invoices, projects, users } from "@shared/schema";
 import { eq } from "drizzle-orm";
-import { getClaimWorkspace, markClaimChecked } from "../services/claim-workspace.service";
+import { getClaimWorkspace, markClaimChecked, verifyCheckedDepositVersionTx } from "../services/claim-workspace.service";
 
 /**
  * Two claim-workspace deposit defects:
@@ -29,6 +29,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db.delete(claimCheckEvents).where(eq(claimCheckEvents.projectId, projectId));
+  await db.delete(certificats).where(eq(certificats.projectId, projectId));
   await db.update(devis).set({ acompteInvoiceId: null }).where(eq(devis.projectId, projectId));
   await db.delete(invoices).where(eq(invoices.projectId, projectId));
   await db.delete(devis).where(eq(devis.projectId, projectId));
@@ -77,5 +78,44 @@ describe("claim workspace deposit keys (integration)", () => {
     const changed = await getClaimWorkspace(`deposit:${d.id}`);
     expect(changed.version).not.toBe(before.version);
     expect(changed.depositCheckPending).toBe(true);
+  });
+
+  it("deposit certification is bound to the checked version, read from the locked Devis", async () => {
+    const d = await signedDevis("CWD.V", { acompteState: "pending", acompteAmountHt: "1500.00" });
+    const ws = await getClaimWorkspace(`deposit:${d.id}`);
+    const lockedRead = async () => (await db.select().from(devis).where(eq(devis.id, d.id)))[0];
+
+    // Not yet checked: refused even with the current version.
+    expect(await verifyCheckedDepositVersionTx(db, await lockedRead(), ws.version)).toBe(false);
+
+    await markClaimChecked(`deposit:${d.id}`, { version: ws.version }, userId);
+    expect(await verifyCheckedDepositVersionTx(db, await lockedRead(), ws.version)).toBe(true);
+
+    // Amount edited after the check: the reviewed version no longer matches.
+    await db.update(devis).set({ acompteAmountHt: "1800.00" }).where(eq(devis.id, d.id));
+    expect(await verifyCheckedDepositVersionTx(db, await lockedRead(), ws.version)).toBe(false);
+  });
+
+  it("lot / English send blockers apply to contractor-works certificates only", async () => {
+    // This Devis has no lot and no English description.
+    const d = await signedDevis("CWD.S", { acompteState: "pending", acompteAmountHt: "1000.00" });
+    const noCert = await getClaimWorkspace(`deposit:${d.id}`);
+    expect(noCert.certificat).toBeNull();
+    expect(noCert.sendBlockers).toEqual([]);
+
+    const base = {
+      projectId, contractorId, certificateRef: `CWD-${d.id}`, dateIssued: "2026-12-05",
+      totalWorksHt: "1000.00", netToPayHt: "1000.00", tvaAmount: "200.00", netToPayTtc: "1200.00",
+      tvaRatePercent: "20.00", acompteDevisId: d.id,
+    };
+    const [works] = await db.insert(certificats).values({ ...base, certificateTrack: "contractor_works" }).returning();
+    const withWorks = await getClaimWorkspace(`deposit:${d.id}`);
+    expect(withWorks.certificat?.track).toBe("contractor_works");
+    expect(withWorks.sendBlockers.map((b) => b.devisId)).toContain(d.id);
+
+    await db.update(certificats).set({ certificateTrack: "supplier_direct_payment" }).where(eq(certificats.id, works.id));
+    const withSupplier = await getClaimWorkspace(`deposit:${d.id}`);
+    expect(withSupplier.certificat?.track).toBe("supplier_direct_payment");
+    expect(withSupplier.sendBlockers).toEqual([]);
   });
 });

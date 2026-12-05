@@ -325,7 +325,9 @@ function ProgressCertificate({ ws, onCreated }: { ws: ClaimWorkspaceResponse; on
 function DepositCertificate({ ws, onCreated }: { ws: ClaimWorkspaceResponse; onCreated: () => void }) {
   const { toast } = useToast();
   const create = useMutation({
-    mutationFn: async () => (await apiRequest("POST", `/api/devis/${ws.devis.id}/acompte/generate-certificat`, {})).json() as Promise<{ certificateRef?: string }>,
+    mutationFn: async () => (await apiRequest("POST", `/api/devis/${ws.devis.id}/acompte/generate-certificat`,
+      // No-invoice deposits certify the exact version checked in step 1.
+      ws.invoice ? {} : { claimVersion: ws.version })).json() as Promise<{ certificateRef?: string }>,
     onSuccess: (cert) => {
       toast({ title: `Deposit certificat ${cert.certificateRef ?? ""} prepared`, description: "Check it, then issue and send." });
       onCreated();

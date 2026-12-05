@@ -107,10 +107,10 @@ export interface ClaimWorkspaceResponse {
   fee: { ratePercent: string; baseHt: string; amountHt: string } | null;
   openQuestions: number;
   /** Live certificate already holding this claim, if any. */
-  certificat: { id: number; reference: string | null; status: string } | null;
+  certificat: { id: number; reference: string | null; status: string; track: string } | null;
   /**
-   * Same rule the certificate send applies to contractor-works certificates:
-   * every live Devis of this contractor on the project needs a lot and an
+   * Same rule the certificate send applies to contractor-works certificates
+   * (empty for supplier certificates and before a certificate exists): every live Devis of this contractor on the project needs a lot and an
    * English works description. Listed so they can be fixed in place.
    */
   sendBlockers: Array<{ devisId: number; devisCode: string; missingLot: boolean; missingEnglish: boolean }>;

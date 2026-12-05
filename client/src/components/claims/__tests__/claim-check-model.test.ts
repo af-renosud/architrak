@@ -50,7 +50,7 @@ describe("workspace step", () => {
     expect(workspaceStep(ws())).toBe("check");
     const checkedClaim = { status: "checked" } as ClaimWorkspaceResponse["claim"];
     expect(workspaceStep(ws({ claim: checkedClaim }))).toBe("certificate");
-    expect(workspaceStep(ws({ claim: checkedClaim, certificat: { id: 5, reference: "C1", status: "draft" } }))).toBe("send");
+    expect(workspaceStep(ws({ claim: checkedClaim, certificat: { id: 5, reference: "C1", status: "draft", track: "contractor_works" } }))).toBe("send");
   });
   it("keeps a no-invoice deposit on the check step until its amount check is recorded", () => {
     const checkedClaim = { status: "checked" } as ClaimWorkspaceResponse["claim"];
@@ -138,9 +138,9 @@ describe("other actions", () => {
     expect(availableOtherActions(ws({ invoice: inv }))).toEqual(["manual", "dispute", "link_existing"]);
   });
   it("offers reissue and late invoices once issued, never on drafts or superseded", () => {
-    expect(availableOtherActions(ws({ certificat: { id: 1, reference: "C1", status: "sent" } }))).toEqual(["reissue", "late_invoice"]);
-    expect(availableOtherActions(ws({ certificat: { id: 1, reference: "C1", status: "draft" } }))).toEqual(["late_invoice"]);
-    expect(availableOtherActions(ws({ certificat: { id: 1, reference: "C1", status: "superseded" } }))).toEqual([]);
+    expect(availableOtherActions(ws({ certificat: { id: 1, reference: "C1", status: "sent", track: "contractor_works" } }))).toEqual(["reissue", "late_invoice"]);
+    expect(availableOtherActions(ws({ certificat: { id: 1, reference: "C1", status: "draft", track: "contractor_works" } }))).toEqual(["late_invoice"]);
+    expect(availableOtherActions(ws({ certificat: { id: 1, reference: "C1", status: "superseded", track: "contractor_works" } }))).toEqual([]);
   });
   it("offers nothing on an archived project", () => {
     expect(availableOtherActions(ws({ project: { id: 1, name: "P", archived: true }, invoice: inv }))).toEqual([]);

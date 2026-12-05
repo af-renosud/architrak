@@ -107,7 +107,7 @@ export function questionsBlockedReason(claim: Pick<ResolvedClaim, "devis" | "inv
 }
 
 /** Deterministic fingerprint of every fact the architect approves in the check step. */
-function versionOf(claim: ResolvedClaim): string {
+function versionOf(claim: Pick<ResolvedClaim, "devis" | "invoice" | "situation" | "situationLines">): string {
   const facts = {
     devis: { id: claim.devis.id, acompteState: claim.devis.acompteState, acompteInvoiceId: claim.devis.acompteInvoiceId,
       acompteAmountHt: claim.devis.acompteAmountHt, acomptePercent: claim.devis.acomptePercent, amountHt: claim.devis.amountHt },
@@ -157,16 +157,16 @@ export async function getClaimWorkspace(key: string): Promise<ClaimWorkspaceResp
     ...(situation ? [eq(certificatSources.situationId, situation.id)] : []),
   ];
   const [held] = sourceMatch.length
-    ? await db.select({ id: certificats.id, reference: certificats.certificateRef, status: certificats.status })
+    ? await db.select({ id: certificats.id, reference: certificats.certificateRef, status: certificats.status, track: certificats.certificateTrack })
       .from(certificatSources).innerJoin(certificats, eq(certificats.id, certificatSources.certificatId))
       .where(and(or(...sourceMatch), ne(certificats.status, "superseded"))).limit(1)
     : claim.parts.source === "deposit"
-      ? await db.select({ id: certificats.id, reference: certificats.certificateRef, status: certificats.status })
+      ? await db.select({ id: certificats.id, reference: certificats.certificateRef, status: certificats.status, track: certificats.certificateTrack })
         .from(certificats).where(and(eq(certificats.acompteDevisId, devis.id), ne(certificats.status, "superseded"))).limit(1)
       : [];
   // An invoiced deposit certificate is keyed by its Devis, not a source row.
   const heldDeposit = !held && invoice && devis.acompteInvoiceId === invoice.id
-    ? (await db.select({ id: certificats.id, reference: certificats.certificateRef, status: certificats.status })
+    ? (await db.select({ id: certificats.id, reference: certificats.certificateRef, status: certificats.status, track: certificats.certificateTrack })
       .from(certificats).where(and(eq(certificats.acompteDevisId, devis.id), ne(certificats.status, "superseded"))).limit(1))[0]
     : undefined;
 
@@ -197,7 +197,10 @@ export async function getClaimWorkspace(key: string): Promise<ClaimWorkspaceResp
       .map((i) => ({ id: i.id, invoiceNumber: i.invoiceNumber, amountHt: i.amountHt, status: i.status }))
     : [];
 
-  const sendBlockers = (await storage.getDevisByProject(project.id))
+  // The send route applies the lot / English-description rule to
+  // contractor-works certificates only; supplier certificates never need it.
+  const heldCertificat = held ?? heldDeposit ?? null;
+  const sendBlockers = heldCertificat?.track !== "contractor_works" ? [] : (await storage.getDevisByProject(project.id))
     .filter((d) => d.contractorId === contractorId && d.status !== "void")
     .map((d) => ({ devisId: d.id, devisCode: d.devisCode, missingLot: !d.lotId, missingEnglish: !d.descriptionUk || d.descriptionUk.trim() === "" }))
     .filter((b) => b.missingLot || b.missingEnglish);
@@ -247,7 +250,7 @@ export async function getClaimWorkspace(key: string): Promise<ClaimWorkspaceResp
     pdf,
     fee,
     openQuestions,
-    certificat: held ?? heldDeposit ?? null,
+    certificat: heldCertificat,
     depositLink,
     questionsBlocked: questionsBlockedReason(claim),
     sendBlockers,
@@ -263,8 +266,22 @@ export function canonicalClaimKey(claim: Pick<ResolvedClaim, "parts" | "devis" |
   return `${parts.source}:${parts.id}`;
 }
 
-async function hasRecordedDepositCheck(key: string, version: string): Promise<boolean> {
-  const rows = await db.select({ steps: claimCheckEvents.steps }).from(claimCheckEvents)
+type DbOrTx = typeof db | Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/**
+ * No-invoice deposit certification from the claim workspace: the architect
+ * recorded "Claim checked" against one version of the Devis deposit figures.
+ * Called inside the certificate-creation transaction with the LOCKED Devis
+ * row, so an amount changed after the check (or never checked) is refused.
+ */
+export async function verifyCheckedDepositVersionTx(tx: DbOrTx, lockedDevis: Devis, reviewedVersion: string): Promise<boolean> {
+  const current = versionOf({ devis: lockedDevis, invoice: null, situation: null, situationLines: [] });
+  if (current !== reviewedVersion) return false;
+  return hasRecordedDepositCheck(`deposit:${lockedDevis.id}`, current, tx);
+}
+
+async function hasRecordedDepositCheck(key: string, version: string, conn: DbOrTx = db): Promise<boolean> {
+  const rows = await conn.select({ steps: claimCheckEvents.steps }).from(claimCheckEvents)
     .where(and(eq(claimCheckEvents.claimKey, key), eq(claimCheckEvents.version, version)));
   return rows.some((r) => r.steps.includes("deposit_amount_checked") && !r.steps.includes("failed"));
 }

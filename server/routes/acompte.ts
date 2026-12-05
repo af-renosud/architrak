@@ -20,6 +20,7 @@ import { db } from "../db";
 import { certificats, devis as devisTable } from "@shared/schema";
 import { eq, sql } from "drizzle-orm";
 import { TvaEvidenceRequiredError } from "../services/certificat-deductions.service";
+import { verifyCheckedDepositVersionTx } from "../services/claim-workspace.service";
 
 // Unwrap pg error info (drizzle wraps the driver error in `cause`).
 function pgErrorInfo(err: unknown): { code?: string; constraint?: string } {
@@ -161,9 +162,15 @@ router.post(
   requireAuth,
   rejectClientCertificateReference,
   rejectClientCertificateTva,
-  validateRequest({ params: idParams, body: z.object({}).strict().optional() }),
+  validateRequest({
+    params: idParams,
+    // claimVersion: sent by the claim workspace — the Devis deposit version
+    // the architect recorded "Claim checked" against. Legacy callers omit it.
+    body: z.object({ claimVersion: z.string().regex(/^[0-9a-f]{64}$/).optional() }).strict().optional(),
+  }),
   async (req, res) => {
     const devisId = Number(req.params.id);
+    const claimVersion: string | undefined = req.body?.claimVersion;
     const devis = await storage.getDevis(devisId);
     if (!devis) return res.status(404).json({ message: "Devis not found" });
     if (!devis.acompteRequired) {
@@ -267,6 +274,12 @@ router.post(
             (e as Error & { acompteStateChanged?: boolean }).acompteStateChanged = true;
             throw e;
           }
+          // Workspace callers certify exactly the checked figures.
+          if (claimVersion !== undefined && !(await verifyCheckedDepositVersionTx(tx, locked, claimVersion))) {
+            const e = new Error("claim_check_stale");
+            (e as Error & { claimCheckStale?: boolean }).claimCheckStale = true;
+            throw e;
+          }
           // Authoritative money: derived from the LOCKED row, not the
           // pre-lock read — a concurrent spec edit is either committed
           // before our lock (we see it) or blocked until we commit.
@@ -321,6 +334,12 @@ router.post(
         return res.status(409).json({
           message: "The devis changed while generating the acompte certificat — refresh and retry.",
           code: "acompte_state_changed",
+        });
+      }
+      if ((err as { claimCheckStale?: boolean }).claimCheckStale) {
+        return res.status(409).json({
+          message: "The deposit changed since you checked it, or it has not been checked. Refresh, check the amount again, then prepare the certificate.",
+          code: "claim_check_stale",
         });
       }
       if ((err as { acompteAmountMissing?: boolean }).acompteAmountMissing) {

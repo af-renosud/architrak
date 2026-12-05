@@ -206,3 +206,33 @@ three steps. They no longer have their own doors.
    deposit claims.
 3. Final, supplier and exception actions inside the workspace.
 4. Present the retirement list for sign-off; remove only the approved items; final consistency check.
+
+## 8. Retirement list (for sign-off)
+
+Prepared 5 December 2026, after the claim workspace was delivered. Nothing on
+this list has been removed. Each item is removed only once the architect
+approves it; items that are kept stay working as today. In every case the
+records themselves (certificates, invoices, situations, deposits, audit
+history, issued PDFs) are untouched, and old links (email links with
+`?tab=`, `certificatId=`, `invoice=`) keep opening a sensible page.
+
+| # | Item | Where today | Replaced by | Behaviour lost | Recommendation |
+|---|---|---|---|---|---|
+| R1 | "Create certificat" / "Supplier direct payment" per invoice | Payments › Factures, each invoice row | Workspace step 2 (same server calculation, supplier track included) | None | Remove; the row shows status + "Open claim" |
+| R2 | Multi-select "Create certificat" | Payments › Factures toolbar | Workspace groups a contractor's checked claims on one certificate by default; untick to split | None | Remove |
+| R3 | Invoice "Confirm" and "Approve" buttons | Payments › Factures, invoice review | One "Claim checked" (same services; fee entry shown on screen) | None | Remove; invoices are reviewed in the claim |
+| R4 | Situation "Confirm", "Is the invoice", "Link invoice", "Create certificate" | Quotation › After signing › Situations | Workspace step 1 (line % review, invoice choice) and step 2 | None. "Unlink invoice" is not in the workspace | Remove these four; keep "Unlink invoice" |
+| R5 | "Create certificat" in the quotation certificate panel | Quotation › After signing | Status + "Open claim" link | None | Remove the button; keep the panel as a status view |
+| R6 | Deposit "Generate deposit certificate" button | Quotation card (Devis tab) | Deposit claim in "To certify" (now bound to the checked amount) | None | Remove; show deposit status + "Open claim" |
+| R7 | "New certificate" chooser + invoice route | Certificats page and project Payments › Certificats | "To certify" list | None for invoice-based certificates | Remove the chooser's invoice path; the Certificats page becomes history (decision 5) |
+| R8 | Manual certificate form (no invoice, with reason) | Certificats page and project tab (two copies) | Not in the workspace yet | Manual exception certificates | **Keep one copy** (Certificats page); remove the duplicate form in the project tab |
+| R9 | "Mark Ready" step | Certificate status menu, send requirement text | Issue and send directly from draft (server already allows it) | None; existing "Ready" certificates display as Draft and can still be sent | Remove |
+| R10 | Send buttons outside the workspace | Certificats list, project tab (two), quotation panel | Workspace step 3 | None | Remove; rows link to the claim or certificate |
+| R11 | Send in the certificate detail dialog | Certificate dialog | Workspace step 3 for claims | Sending manual / pre-workspace drafts, which have no claim | **Keep** as the single fallback |
+| R12 | Today "Certificates awaiting dispatch" send button | Today | Row links into the workspace / certificate | None | Replace the button with an "Open" link; keep the list |
+| R13 | Server route `POST /api/invoices/:id/create-certificat` | API | `from-invoices` (used by the workspace) | None once R1 is removed | Remove after R1 |
+
+Kept regardless (not on the list): reissue, late invoice association, payment
+recording and email-detected payment confirmation, Inbox deposit "paid"
+confirmation (records a payment, creates no certificate), request
+resolution, and every calculation, seal, lock and ledger service.

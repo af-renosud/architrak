@@ -107,7 +107,7 @@ describe("final certificate PV gate in the workspace", () => {
 describe("issued certificate in the workspace", () => {
   it("shows Paid once the certificate is paid, even before the workspace refreshes", async () => {
     certStatus = "paid";
-    wrap(<ClaimSendStep ws={ws({ certificat: { id: 9, reference: "C1", status: "sent" } })} onSent={vi.fn()} />);
+    wrap(<ClaimSendStep ws={ws({ certificat: { id: 9, reference: "C1", status: "sent", track: "contractor_works" } })} onSent={vi.fn()} />);
     expect(screen.getByTestId("section-claim-sent")).toHaveTextContent("issued");
     await waitFor(() => expect(screen.getByTestId("section-claim-sent")).toHaveTextContent("is paid."));
     expect(screen.getByTestId("payments-section")).toBeInTheDocument();
