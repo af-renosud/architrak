@@ -186,6 +186,15 @@ router.post(
       });
     }
     if (devis.acompteState === "invoiced") {
+      // A claimVersion is only ever sent for a no-invoice deposit check. If
+      // an invoice has been linked since, the architect never reviewed its
+      // figures: refuse rather than certify amounts they did not check.
+      if (claimVersion !== undefined) {
+        return res.status(409).json({
+          message: "The deposit changed since you checked it, or it has not been checked. Refresh, check the amount again, then prepare the certificate.",
+          code: "claim_check_stale",
+        });
+      }
       // The linked facture d'acompte is the evidence: certify its figures.
       try {
         const result = await createInvoicedDepositCertificate(devisId);
