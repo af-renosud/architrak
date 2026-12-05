@@ -81,6 +81,17 @@ export interface ClaimWorkspaceSituation {
 
 export interface ClaimWorkspaceResponse {
   key: string;
+  /**
+   * Key the "To certify" list uses for the same record. Differs once a
+   * deposit invoice is linked (deposit:<devis>) or a situation gets its
+   * invoice (invoice:<id>); the page follows it.
+   */
+  canonicalKey: string;
+  /**
+   * No-invoice deposit whose amount has not yet been explicitly checked
+   * against the version on screen. Certification waits for that check.
+   */
+  depositCheckPending: boolean;
   /** Null once the claim is certified (it leaves "To certify"). */
   claim: PaymentClaim | null;
   group: PaymentClaimGroup | null;

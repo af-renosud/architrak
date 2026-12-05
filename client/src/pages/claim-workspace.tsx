@@ -14,6 +14,7 @@ import { parseClaimKey, type ClaimWorkspaceResponse } from "@shared/claim-worksp
 import { ClaimCheckStep, claimWorkspaceKey } from "@/components/claims/ClaimCheckStep";
 import { ClaimCertificateStep } from "@/components/claims/ClaimCertificateStep";
 import { ClaimSendStep } from "@/components/claims/ClaimSendStep";
+import { ClaimOtherActions } from "@/components/claims/ClaimOtherActions";
 import { workspaceStep, type ClaimStep } from "@/components/claims/claim-check-model";
 
 const STEPS: Array<{ id: ClaimStep; label: string }> = [
@@ -36,6 +37,12 @@ export default function ClaimWorkspacePage() {
   useEffect(() => { setStep(null); }, [current, key]);
   const shown = step ?? current;
   const refresh = () => queryClient.invalidateQueries({ queryKey: claimWorkspaceKey(key) });
+  // Follow the record when its claim key changes (deposit invoice linked,
+  // situation given its invoice), so the workspace never strands.
+  const canonical = ws?.canonicalKey;
+  useEffect(() => {
+    if (canonical && canonical !== key) navigate(`/claims/${canonical}`, { replace: true });
+  }, [canonical, key, navigate]);
 
   if (!valid) return <div className="p-6 text-sm">Unknown claim.</div>;
   if (isLoading) return <div className="space-y-3 p-6"><Skeleton className="h-8 w-1/2" /><Skeleton className="h-40 w-full" /></div>;
@@ -94,6 +101,7 @@ export default function ClaimWorkspacePage() {
       )}
       {shown === "certificate" && <ClaimCertificateStep ws={ws} onCreated={refresh} />}
       {shown === "send" && <ClaimSendStep ws={ws} onSent={refresh} />}
+      <ClaimOtherActions ws={ws} onChanged={refresh} />
     </div>
   );
 }

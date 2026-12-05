@@ -19,6 +19,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { CertificatDetailDialog } from "@/components/certificats/CertificatDetailDialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { Link } from "wouter";
+import { certificatWorkspaceKey } from "@/components/claims/claim-check-model";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient, projectScopedKey, ApiError } from "@/lib/queryClient";
 import { useForm } from "react-hook-form";
@@ -142,7 +144,7 @@ export default function Certificats() {
     enabled: !!selectedProjectId,
   });
 
-  const certificatInvoiceLinksQuery = useQuery<Array<{ invoiceId: number }>>({
+  const certificatInvoiceLinksQuery = useQuery<Array<{ invoiceId: number; certificatId: number }>>({
     queryKey: ["/api/projects", String(selectedProjectId), "certificat-invoice-links"],
     enabled: !!selectedProjectId,
   });
@@ -518,6 +520,23 @@ export default function Certificats() {
     setDialogOpen(true);
   };
 
+  // Claim workspace "Other actions" → manual certificate: open the existing
+  // manual-exception form for the Devis once (the reason is entered there).
+  const [deepLinkManualDevisId] = useState<number | null>(() => {
+    const raw = new URLSearchParams(window.location.search).get("manualDevisId");
+    return raw && /^\d+$/.test(raw) ? Number(raw) : null;
+  });
+  const manualDeepLinkConsumed = useRef(false);
+  useEffect(() => {
+    if (deepLinkManualDevisId == null || manualDeepLinkConsumed.current || !projectDevis) return;
+    const devis = projectDevis.find((d) => d.id === deepLinkManualDevisId);
+    if (!devis) return;
+    manualDeepLinkConsumed.current = true;
+    openManualException(devis, "");
+    // openManualException is recreated each render; run once per data load.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [deepLinkManualDevisId, projectDevis]);
+
   const getContractorName = (id: number) => {
     return contractors?.find((c) => c.id === id)?.name ?? `#${id}`;
   };
@@ -550,8 +569,8 @@ export default function Certificats() {
 
         <SectionHeader
           icon={FileCheck}
-          title="All Certificats"
-          subtitle="Payment certificate management"
+          title="Certificate history"
+          subtitle="Every certificat issued, paid or superseded. New claims are checked, certified and sent from each claim's workspace (To certify list)."
         />
 
         <div className="max-w-xs">
@@ -719,6 +738,20 @@ export default function Certificats() {
                           PDF
                         </a>
                       )}
+                      {(() => {
+                        const wsKey = certificatWorkspaceKey(cert, certificatInvoiceLinksQuery.data ?? []);
+                        return wsKey ? (
+                          <Link
+                            href={`/claims/${wsKey}`}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-input bg-background px-3 text-[11px] font-bold uppercase tracking-widest hover:bg-accent hover:text-accent-foreground"
+                            data-testid={`link-cert-workspace-${cert.id}`}
+                            title="Open this certificate's claim in the workspace"
+                          >
+                            <ExternalLink size={11} />
+                            Workspace
+                          </Link>
+                        ) : null;
+                      })()}
                       {cert.pdfStorageKey && cert.status !== "superseded" && (
                         <Button
                           variant="outline"

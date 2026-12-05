@@ -574,6 +574,18 @@ export async function createCertificatFromInvoices(
     certificateTrack?: CertificateTrack;
     /** One date is carried from preview through the transaction and persisted. */
     issueDate?: string;
+    /**
+     * Final certificate (solde). Forwarded to the resolver, which enforces
+     * the single-solde rule and the PV gate and derives any retenue release;
+     * the audit reasons are stamped here alongside.
+     */
+    solde?: {
+      isSolde?: boolean;
+      releaseRetenue?: boolean;
+      releaseReason?: string;
+      pvOverrideReason?: string;
+      userId: number | null;
+    };
   },
 ): Promise<Certificat> {
   const uniqueIds = Array.from(new Set(invoiceIds)).sort((a, b) => a - b);
@@ -718,7 +730,18 @@ export async function createCertificatFromInvoices(
               amountTtc: r.amountTtc,
             })),
             resolvedTvaDecision: lockedTvaDecision ?? undefined,
+            isSolde: identity.solde?.isSolde,
+            releaseRetenue: identity.solde?.releaseRetenue,
+            pvOverride: identity.solde?.pvOverrideReason != null,
           });
+    const soldeAudit = {
+      ...(deductions.retenueReleased
+        ? { retenueReleaseReason: identity.solde?.releaseReason ?? null, retenueReleaseDate: new Date().toISOString().split("T")[0] }
+        : {}),
+      ...(deductions.isSolde && identity.solde?.pvOverrideReason
+        ? { pvOverrideReason: identity.solde.pvOverrideReason, pvOverrideByUserId: identity.solde.userId, pvOverrideAt: new Date() }
+        : {}),
+    };
 
     const invoiceNumbers = d.invoices.map((r) => `#${r.invoiceNumber}`).join(", ");
     const [created] = await tx
@@ -744,6 +767,7 @@ export async function createCertificatFromInvoices(
               ? `Créé depuis la facture ${invoiceNumbers}.`
               : `Créé depuis les factures ${invoiceNumbers}.`,
         ...deductions,
+        ...soldeAudit,
       })
       .returning();
     // STRICT insert — a freshly created certificat can have no pre-existing

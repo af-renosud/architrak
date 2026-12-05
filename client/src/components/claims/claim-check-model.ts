@@ -25,7 +25,7 @@ export type ClaimStep = "check" | "certificate" | "send";
 
 export function workspaceStep(ws: ClaimWorkspaceResponse): ClaimStep {
   if (ws.certificat) return "send";
-  if (ws.claim?.status === "checked") return "certificate";
+  if (ws.claim?.status === "checked" && !ws.depositCheckPending) return "certificate";
   return "check";
 }
 
@@ -100,7 +100,23 @@ export function checkIssues(input: {
   return issues;
 }
 
-/** Final and supplier claims are handled on their existing screens for now. */
-export function claimLink(claim: { key: string; type: string; href: string }): string {
-  return claim.type === "deposit" || claim.type === "progress" ? `/claims/${claim.key}` : claim.href;
+/** Every claim type (deposit, progress, final, supplier) opens the workspace. */
+export function claimLink(claim: { key: string }): string {
+  return `/claims/${claim.key}`;
+}
+
+/**
+ * Workspace key for a certificate row on the history page: its deposit Devis,
+ * else its first invoice source. Null for manual certificates with no source.
+ */
+export function certificatWorkspaceKey(
+  cert: { id: number; acompteDevisId: number | null },
+  links: ReadonlyArray<{ certificatId: number; invoiceId: number | null }>,
+): string | null {
+  if (cert.acompteDevisId != null) return `deposit:${cert.acompteDevisId}`;
+  const invoiceIds = links
+    .filter((l) => l.certificatId === cert.id && l.invoiceId != null)
+    .map((l) => l.invoiceId as number)
+    .sort((a, b) => a - b);
+  return invoiceIds.length ? `invoice:${invoiceIds[0]}` : null;
 }

@@ -110,7 +110,7 @@ export function ClaimCheckStep({ ws, onChecked }: { ws: ClaimWorkspaceResponse; 
   const [lineQuestion, setLineQuestion] = useState("");
   const situationId = ws.situation?.id;
   const situationDraft = ws.situation?.status === "draft";
-  const alreadyChecked = ws.claim?.status === "checked" || ws.certificat != null;
+  const alreadyChecked = (ws.claim?.status === "checked" && !ws.depositCheckPending) || ws.certificat != null;
   const readOnly = ws.project.archived || alreadyChecked;
 
   const reviewKey = ["/api/situations", situationId, "review"];

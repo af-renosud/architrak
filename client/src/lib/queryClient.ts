@@ -114,6 +114,8 @@ export function invalidateCertificatPaymentData() {
   });
   queryClient.invalidateQueries({ queryKey: ["/api/certificat-payment-suggestions"] });
   queryClient.invalidateQueries({ queryKey: ["/api/dashboard/summary"] });
+  // The claim workspace shows Issued → Paid from its own query.
+  queryClient.invalidateQueries({ queryKey: ["/api/claims"] });
 }
 
 /**

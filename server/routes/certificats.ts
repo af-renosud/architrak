@@ -2240,10 +2240,23 @@ router.get(
 // (server/services/certificat-from-invoices.service.ts); the single-invoice
 // endpoints below are thin wrappers over the N-invoice versions.
 
+/**
+ * Final-certificate (solde) options for invoice-backed creation. Forwarded
+ * unchanged to the deduction resolver, which owns the single-solde rule,
+ * the retenue release amount and the PV de réception gate.
+ */
+interface FromInvoicesSoldeOptions {
+  isSolde?: boolean;
+  releaseRetenue?: boolean;
+  releaseReason?: string;
+  pvOverrideReason?: string;
+}
+
 async function buildPreviewPayload(
   invoiceIds: number[],
   res: import("express").Response,
   requestedIssueDate?: string,
+  solde: FromInvoicesSoldeOptions = {},
 ) {
   const issueDate =
     requestedIssueDate ?? new Date().toISOString().split("T")[0];
@@ -2286,6 +2299,9 @@ async function buildPreviewPayload(
           amountHt: r.amountHt,
           amountTtc: r.amountTtc,
         })),
+        isSolde: solde.isSolde,
+        releaseRetenue: solde.releaseRetenue,
+        pvOverride: solde.pvOverrideReason != null,
       });
       deductions = resolved.deductions;
       acompteRecovery = resolved.explanation.acompteRecovery ?? null;
@@ -2341,6 +2357,7 @@ async function handleCreateFromInvoices(
   invoiceIds: number[],
   res: import("express").Response,
   requestedIssueDate?: string,
+  solde?: FromInvoicesSoldeOptions & { userId: number | null },
 ) {
   const issueDate =
     requestedIssueDate ?? new Date().toISOString().split("T")[0];
@@ -2377,9 +2394,17 @@ async function handleCreateFromInvoices(
   }
 
   try {
-    const cert = await createCertificatFromInvoices(invoiceIds, identity);
+    const cert = await createCertificatFromInvoices(invoiceIds, { ...identity, solde });
     return res.status(201).json(publicCertificatDto(cert));
   } catch (err) {
+    const { code, constraint } = pgErrorInfo(err);
+    if (code === "23505" && constraint === "certificats_solde_unique") {
+      return res.status(409).json({
+        code: "SOLDE_ALREADY_EXISTS",
+        message:
+          "Un certificat de solde existe déjà pour cette entreprise — un seul certificat de solde par marché.",
+      });
+    }
     if (err instanceof InvoiceStateChangedError) {
       return res.status(409).json({ code: "INVOICE_STATE_CHANGED", message: "Une facture a changé pendant la création — actualisez et réessayez." });
     }
@@ -2425,7 +2450,26 @@ router.post(
 const fromInvoicesBody = z.object({
   invoiceIds: z.array(z.number().int().positive()).min(1).max(50),
   issueDate: certificateIssueDate.optional(),
+  // Final certificate (solde) from the claim workspace. Same validated
+  // request fields as the manual route; the resolver decides the money.
+  isSolde: deductionOverrideShape.isSolde,
+  releaseRetenue: deductionOverrideShape.releaseRetenue,
+  releaseReason: deductionOverrideShape.releaseReason,
+  pvOverrideReason: deductionOverrideShape.pvOverrideReason,
+}).superRefine((value, ctx) => {
+  if (value.releaseRetenue === true && !value.releaseReason) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["releaseReason"], message: "Une raison est requise pour libérer la retenue de garantie." });
+  }
+  if ((value.releaseRetenue || value.pvOverrideReason) && value.isSolde !== true) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["isSolde"], message: "La libération de retenue et la dérogation PV concernent uniquement le certificat de solde." });
+  }
 });
+
+function soldeOptionsOf(body: z.infer<typeof fromInvoicesBody>): FromInvoicesSoldeOptions {
+  return body.isSolde === true
+    ? { isSolde: true, releaseRetenue: body.releaseRetenue, releaseReason: body.releaseReason, pvOverrideReason: body.pvOverrideReason }
+    : {};
+}
 
 /** Load the selection, enforce URL-project ownership, return shared identity. */
 async function checkSelectionProject(invoiceIds: number[], projectId: number, res: import("express").Response) {
@@ -2452,7 +2496,7 @@ router.post(
   async (req, res) => {
     const checked = await checkSelectionProject(req.body.invoiceIds, Number(req.params.projectId), res);
     if (!checked) return;
-    await buildPreviewPayload(checked.uniqueIds, res, req.body.issueDate);
+    await buildPreviewPayload(checked.uniqueIds, res, req.body.issueDate, soldeOptionsOf(req.body));
   },
 );
 
@@ -2468,6 +2512,7 @@ router.post(
       checked.uniqueIds,
       res,
       req.body.issueDate,
+      { ...soldeOptionsOf(req.body), userId: req.session?.userId ?? null },
     );
   },
 );

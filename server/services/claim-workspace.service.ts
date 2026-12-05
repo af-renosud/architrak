@@ -140,9 +140,13 @@ export async function getClaimWorkspace(key: string): Promise<ClaimWorkspaceResp
   const contractorId = invoice?.contractorId ?? devis.contractorId;
   const contractor = await storage.getContractor(contractorId);
 
+  // The projection lists each record once: a Devis's linked deposit invoice
+  // as its deposit claim, a situation with an invoice as that invoice.
+  const canonicalKey = canonicalClaimKey(claim);
   const listing = await listPaymentClaims({ projectId: project.id });
-  const group = listing.groups.find((g) => g.claims.some((c) => c.key === key)) ?? null;
-  const projected = group?.claims.find((c) => c.key === key) ?? null;
+  const group = listing.groups.find((g) => g.claims.some((c) => c.key === canonicalKey)) ?? null;
+  const projected = group?.claims.find((c) => c.key === canonicalKey) ?? null;
+  const version = versionOf(claim);
 
   const questions = await listQuestions(claim);
   const openQuestions = questions.filter((q) => (SENDABLE_CHECK_STATUSES as readonly string[]).includes(q.status)).length;
@@ -166,7 +170,7 @@ export async function getClaimWorkspace(key: string): Promise<ClaimWorkspaceResp
       .from(certificats).where(and(eq(certificats.acompteDevisId, devis.id), ne(certificats.status, "superseded"))).limit(1))[0]
     : undefined;
 
-  const depositLink: ClaimWorkspaceResponse["depositLink"] = projected?.type === "deposit" && claim.parts.source === "invoice" && invoice
+  const depositLink: ClaimWorkspaceResponse["depositLink"] = projected?.type === "deposit" && canonicalKey === key && claim.parts.source === "invoice" && invoice
     ? {
         status: devis.acompteInvoiceId === invoice.id ? "linked" : devis.acompteInvoiceId == null ? "can_link" : "other_linked",
         linkedInvoiceId: devis.acompteInvoiceId,
@@ -198,8 +202,17 @@ export async function getClaimWorkspace(key: string): Promise<ClaimWorkspaceResp
     .map((d) => ({ devisId: d.id, devisCode: d.devisCode, missingLot: !d.lotId, missingEnglish: !d.descriptionUk || d.descriptionUk.trim() === "" }))
     .filter((b) => b.missingLot || b.missingEnglish);
 
+  // A deposit with no invoice has no document approval to stand on: the
+  // projection calls it certifiable once an amount is set, but the architect
+  // must still record "Claim checked" against the exact figures shown.
+  const depositCheckPending = claim.parts.source === "deposit" && claim.devis.acompteState === "pending" && !invoice
+    ? !(await hasRecordedDepositCheck(key, version))
+    : false;
+
   return {
     key,
+    canonicalKey,
+    depositCheckPending,
     claim: projected,
     group,
     project: { id: project.id, name: project.name, archived: project.archivedAt != null },
@@ -238,8 +251,22 @@ export async function getClaimWorkspace(key: string): Promise<ClaimWorkspaceResp
     depositLink,
     questionsBlocked: questionsBlockedReason(claim),
     sendBlockers,
-    version: versionOf(claim),
+    version,
   };
+}
+
+/** The key the "To certify" list uses for this record. */
+export function canonicalClaimKey(claim: Pick<ResolvedClaim, "parts" | "devis" | "invoice">): string {
+  const { parts, devis, invoice } = claim;
+  if (parts.source === "invoice" && invoice && devis.acompteInvoiceId === invoice.id) return `deposit:${devis.id}`;
+  if (parts.source === "situation" && invoice) return `invoice:${invoice.id}`;
+  return `${parts.source}:${parts.id}`;
+}
+
+async function hasRecordedDepositCheck(key: string, version: string): Promise<boolean> {
+  const rows = await db.select({ steps: claimCheckEvents.steps }).from(claimCheckEvents)
+    .where(and(eq(claimCheckEvents.claimKey, key), eq(claimCheckEvents.version, version)));
+  return rows.some((r) => r.steps.includes("deposit_amount_checked") && !r.steps.includes("failed"));
 }
 
 /** Run an existing invoice service result, turning refusals into a workspace error. */

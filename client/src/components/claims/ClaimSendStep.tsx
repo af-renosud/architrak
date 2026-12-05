@@ -14,7 +14,8 @@ import { apiRequest } from "@/lib/queryClient";
 import { openPendingTab, showPdfInTab } from "@/lib/pdf-blob-tab";
 import { useInvoiceAwareCertificatSend } from "@/hooks/use-invoice-aware-certificat-send";
 import { ArchitectInvoiceSection } from "@/components/certificats/ArchitectInvoiceSection";
-import type { Lot } from "@shared/schema";
+import { CertificatPaymentsSection } from "@/components/certificats/CertificatDetailDialog";
+import type { Certificat, Lot } from "@shared/schema";
 import type { ClaimWorkspaceResponse } from "@shared/claim-workspace";
 
 function DevisFix({ blocker, projectId, onSaved }: {
@@ -61,6 +62,36 @@ function DevisFix({ blocker, projectId, onSaved }: {
   );
 }
 
+/** After issue: Issued → Paid, with the payment ledger and one-click email-detected confirmations. */
+function IssuedCertificate({ certId, reference, status }: { certId: number; reference: string | null; status: string }) {
+  const { data: full } = useQuery<Certificat>({ queryKey: ["/api/certificats", String(certId)] });
+  // Either source may refresh first after a payment write; paid is one-way.
+  const paid = status === "paid" || full?.status === "paid";
+  const stages = [{ id: "issued", label: "Issued" }, { id: "paid", label: "Paid" }];
+  return (
+    <div className="space-y-3" data-testid="section-claim-sent">
+      <p className="flex items-center gap-2 text-[13px] font-semibold text-emerald-700"><BadgeCheck size={14} />Certificat {reference} {status === "superseded" ? "was superseded by a reissue." : paid ? "is paid." : "is issued — payable."}</p>
+      {status !== "superseded" && (
+        <ol className="flex items-center gap-2 text-[11px] font-semibold" data-testid="claim-payment-stages">
+          {stages.map((st, i) => {
+            const reached = st.id === "issued" || paid;
+            return (
+              <li key={st.id} className="flex items-center gap-2">
+                {i > 0 && <span className="text-muted-foreground">→</span>}
+                <span className={`rounded-full border px-2.5 py-0.5 ${reached ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-border text-muted-foreground"}`} data-testid={`stage-${st.id}`}>{st.label}</span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      <Button variant="outline" size="sm" asChild>
+        <a href={`/api/certificats/${certId}/pdf`} target="_blank" rel="noopener noreferrer">Open the issued PDF</a>
+      </Button>
+      {full && status !== "superseded" && <CertificatPaymentsSection cert={full} />}
+    </div>
+  );
+}
+
 export function ClaimSendStep({ ws, onSent }: { ws: ClaimWorkspaceResponse; onSent: () => void }) {
   const { toast } = useToast();
   const [previewing, setPreviewing] = useState(false);
@@ -85,16 +116,7 @@ export function ClaimSendStep({ ws, onSent }: { ws: ClaimWorkspaceResponse; onSe
     } finally { setPreviewing(false); }
   };
 
-  if (!draft) {
-    return (
-      <div className="space-y-2" data-testid="section-claim-sent">
-        <p className="flex items-center gap-2 text-[13px] font-semibold text-emerald-700"><BadgeCheck size={14} />Certificat {cert.reference} is {cert.status}.</p>
-        <Button variant="outline" size="sm" asChild>
-          <a href={`/api/certificats/${cert.id}/pdf`} target="_blank" rel="noopener noreferrer">Open the issued PDF</a>
-        </Button>
-      </div>
-    );
-  }
+  if (!draft) return <IssuedCertificate certId={cert.id} reference={cert.reference} status={cert.status} />;
 
   return (
     <div className="space-y-4" data-testid="section-claim-send">
