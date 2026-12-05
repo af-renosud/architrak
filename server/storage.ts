@@ -2780,7 +2780,10 @@ export class DatabaseStorage implements IStorage {
       .innerJoin(contractors, eq(certificats.contractorId, contractors.id))
       .where(
         and(
-          inArray(certificats.status, ["ready", "sent"]),
+          // The Ready step is retired: a prepared draft is unfinished
+          // dispatch work too, or leaving the workspace before sending would
+          // drop it from every actionable list.
+          inArray(certificats.status, ["draft", "ready", "sent"]),
           // Archived projects never surface in the alert — sending payment
           // instructions from an archived project is blocked UI-side and at
           // the send endpoint.

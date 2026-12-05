@@ -41,34 +41,34 @@ describe("invoice destination selects the actual invoice", () => {
 
   it("expands only the deep-linked draft and keeps existing collapse actions", async () => {
     render(tab(41));
-    await waitFor(() => expect(screen.getByTestId("input-draft-ht-41")).toBeVisible());
-    expect(screen.queryByTestId("input-draft-ht-40")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("panel-draft-review-41")).toBeVisible());
+    expect(screen.queryByTestId("panel-draft-review-40")).toBeNull();
     fireEvent.click(screen.getByTestId("row-facture-toggle-41"));
-    expect(screen.queryByTestId("input-draft-ht-41")).toBeNull();
+    expect(screen.queryByTestId("panel-draft-review-41")).toBeNull();
     // Cache refreshes do not force a manually collapsed destination open.
     await act(async () => { queryClient.setQueryData(projectScopedKey(12, "invoices"), [invoice(40), invoice(41)]); });
-    expect(screen.queryByTestId("input-draft-ht-41")).toBeNull();
+    expect(screen.queryByTestId("panel-draft-review-41")).toBeNull();
   });
 
   it("opens a changed invoice search parameter without remounting the project", async () => {
     const { rerender } = render(tab(41));
-    await waitFor(() => expect(screen.getByTestId("input-draft-ht-41")).toBeVisible());
+    await waitFor(() => expect(screen.getByTestId("panel-draft-review-41")).toBeVisible());
     rerender(tab(40));
-    await waitFor(() => expect(screen.getByTestId("input-draft-ht-40")).toBeVisible());
-    expect(screen.queryByTestId("input-draft-ht-41")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("panel-draft-review-40")).toBeVisible());
+    expect(screen.queryByTestId("panel-draft-review-41")).toBeNull();
   });
 
   it("waits for the invoice cache to receive the promoted target", async () => {
     queryClient.setQueryData(projectScopedKey(12, "invoices"), [invoice(40)]);
     render(tab(41));
-    expect(screen.queryByTestId("input-draft-ht-41")).toBeNull();
+    expect(screen.queryByTestId("panel-draft-review-41")).toBeNull();
     await act(async () => { queryClient.setQueryData(projectScopedKey(12, "invoices"), [invoice(40), invoice(41)]); });
-    await waitFor(() => expect(screen.getByTestId("input-draft-ht-41")).toBeVisible());
+    await waitFor(() => expect(screen.getByTestId("panel-draft-review-41")).toBeVisible());
   });
 
   it("does not expand an unrelated invoice for a nonexistent target", async () => {
     render(tab(999));
-    expect(screen.queryByTestId("input-draft-ht-40")).toBeNull();
-    expect(screen.queryByTestId("input-draft-ht-41")).toBeNull();
+    expect(screen.queryByTestId("panel-draft-review-40")).toBeNull();
+    expect(screen.queryByTestId("panel-draft-review-41")).toBeNull();
   });
 });

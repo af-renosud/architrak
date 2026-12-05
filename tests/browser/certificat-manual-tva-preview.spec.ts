@@ -145,7 +145,7 @@ async function chooseManualException(page: Page) {
 }
 
 test.describe("Manual certificat TVA preview ordering", () => {
-  test("HT/TTC parity, stale input/context rejection, and evidence blocking work in both entry points", async ({
+  test("HT/TTC parity, stale input rejection and evidence blocking on the Certificats page; project page has no manual form", async ({
     browser,
   }) => {
     const databaseUrl = process.env.DATABASE_URL;
@@ -163,40 +163,13 @@ test.describe("Manual certificat TVA preview ordering", () => {
       const page = await context.newPage();
       await installPreviewRouter(page, seeded);
 
-      // Project detail entry point: switching HT → TTC yields the same
-      // authoritative pair, and a slower old amount cannot replace the latest.
+      // The project page no longer creates certificates: it points to the
+      // claim workspace ("To certify") and the Certificats page instead.
       await page.goto(`/projets/${seeded.projectId}`);
       await page.getByTestId("tab-payments").click();
       await page.getByTestId("tab-certificats").click();
-      await page.getByTestId("button-new-cert-tab").click();
-      const contextButton = page.getByTestId(`button-certificat-context-${seeded.devis20Id}`);
-      await expect(contextButton).toBeVisible({ timeout: 15_000 });
-      await contextButton.click();
-      await chooseManualException(page);
-
-      const tabHt = page.getByTestId("input-cert-works-tab-ht");
-      const tabTtc = page.getByTestId("input-cert-works-tab-ttc");
-      const tabRate = page.getByTestId("input-cert-works-tab-rate");
-      const tabSubmit = page.getByTestId("button-submit-cert-tab");
-
-      await tabHt.fill("100");
-      await expect(tabTtc).toHaveValue("120.00");
-      await expect(tabRate).toHaveText(/20\s*%/);
-      await tabTtc.fill("120");
-      await expect(tabHt).toHaveValue("100.00");
-      await expect(tabRate).toHaveText(/20\s*%/);
-
-      await tabHt.fill("111");
-      await tabHt.fill("222");
-      await expect(tabRate).toHaveText(/22\s*%/);
-      await page.waitForTimeout(450);
-      await expect(tabRate).toHaveText(/22\s*%/);
-
-      await tabHt.fill("777");
-      await expect(page.getByTestId("input-cert-works-tab-decision")).toContainText(
-        "Vérifiez les montants HT/TTC du devis signé",
-      );
-      await expect(tabSubmit).toBeDisabled();
+      await expect(page.getByTestId("notice-cert-tab-workspace")).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId("button-new-cert-tab")).toHaveCount(0);
 
       // Global entry point (Task #874): project → quotation → router →
       // reasoned manual exception. The quotation is locked once chosen.
@@ -215,6 +188,13 @@ test.describe("Manual certificat TVA preview ordering", () => {
       await expect(globalTtc).toHaveValue("110.00");
       await globalTtc.fill("110");
       await expect(globalHt).toHaveValue("100.00");
+
+      // A slower preview for an older amount cannot replace the latest one.
+      await globalHt.fill("111");
+      await globalHt.fill("222");
+      await expect(globalRate).toHaveText(/22\s*%/);
+      await page.waitForTimeout(450);
+      await expect(globalRate).toHaveText(/22\s*%/);
 
       await globalHt.fill("777");
       await expect(page.getByTestId("input-cert-total-works-decision")).toContainText(

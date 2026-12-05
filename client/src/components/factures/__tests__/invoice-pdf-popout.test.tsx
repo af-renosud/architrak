@@ -51,9 +51,9 @@ describe("invoice source PDF popout", () => {
     vi.unstubAllGlobals();
   });
 
-  it("opens a nonmodal authenticated viewer and leaves extracted fields editable", async () => {
+  it("opens a nonmodal authenticated viewer and leaves the draft panel in place", async () => {
     renderTab();
-    const field = await screen.findByTestId("input-draft-ht-41");
+    const panel = await screen.findByTestId("panel-draft-review-41");
     await act(async () => { fireEvent.click(screen.getByTestId("button-view-pdf-facture-41")); });
     const viewer = screen.getByRole("dialog", { name: "PDF viewer for Facture INV-41" });
     expect(viewer).toHaveAttribute("aria-modal", "false");
@@ -61,13 +61,11 @@ describe("invoice source PDF popout", () => {
     expect(fetch).toHaveBeenCalledWith("/api/invoices/41/pdf", { method: "HEAD", credentials: "same-origin" });
     expect(screen.getByRole("link", { name: "Download PDF" })).toHaveAttribute("href", "/api/invoices/41/pdf");
     expect(screen.getByRole("link", { name: "Download PDF" })).toHaveAttribute("download", "facture-INV-41.pdf");
-    fireEvent.change(field, { target: { value: "1127" } });
-    expect(field).toHaveValue(1127);
     expect(viewer).toBeInTheDocument();
     expect(window.open).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Close PDF viewer" }));
     expect(screen.queryByTestId("dialog-pdf-popout-invoice-41")).toBeNull();
-    expect(field).toHaveValue(1127);
+    expect(panel).toBeInTheDocument();
   });
 
   it("closes with Escape, restores focus, and can switch invoice sources", async () => {
@@ -123,7 +121,7 @@ describe("invoice source PDF popout", () => {
     queryClient.setQueryData(["/api/certificats", "61", "payments"], { payments: [payment], paidToDate: 317.86, outstanding: 882.14, fullyPaid: false });
     queryClient.setQueryData(["/api/certificats", "61", "payment-suggestions"], []);
     renderTab();
-    expect(screen.queryByTestId("input-draft-ht-40")).toBeNull();
+    expect(screen.queryByTestId("panel-draft-review-40")).toBeNull();
     expect(screen.getByTestId("badge-invoice-client-payment-40")).toHaveTextContent(/317,86.*1 justificatif PDF/);
     expect(screen.getByTestId("button-record-client-payment-41")).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByTestId("payment-unavailable-41")).toHaveTextContent("Un certificat émis");

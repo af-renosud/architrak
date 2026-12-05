@@ -1,30 +1,8 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
-import {
-  QueryClient,
-  QueryClientProvider,
-  type QueryFunction,
-} from "@tanstack/react-query";
-
-const toastSpy = vi.fn();
-vi.mock("@/hooks/use-toast", () => ({
-  useToast: () => ({ toast: toastSpy }),
-}));
-
-vi.mock("@/components/factures/FacturesTab", () => ({
-  CreateMultiCertificatDialog: ({
-    invoices,
-  }: {
-    invoices: Array<{ id: number }>;
-  }) => (
-    <div data-testid="grouped-source-dialog">
-      {invoices.map((invoice) => invoice.id).join(",")}
-    </div>
-  ),
-}));
-
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CertificatPanel } from "../CertificatPanel";
 
 const devis = {
@@ -34,125 +12,64 @@ const devis = {
   devisCode: "D-42",
   signOffStage: "client_signed_off",
   acompteInvoiceId: null,
-};
-const contractor = {
-  id: 7,
-  name: "Entreprise Test",
-  iban: "FR7630006000011234567890189",
-  archidocPartnerType: "contractor",
-};
-const approvedInvoice = {
-  id: 88,
-  projectId: 9,
-  devisId: 42,
-  contractorId: 7,
-  status: "approved",
-  datePaid: null,
+  acompteState: "none",
 };
 
 function renderPanel({
-  queryFn,
-  contractorData = contractor,
-  onCreateManual = vi.fn(),
-}: {
-  queryFn: QueryFunction;
-  contractorData?: typeof contractor;
-  onCreateManual?: (context: { contractorId: number; devisId: number }) => void;
-}) {
+  devisData = devis,
+  invoices = [] as unknown[],
+  links = [] as unknown[],
+  certificats = [] as unknown[],
+} = {}) {
   const client = new QueryClient({
     defaultOptions: {
-      queries: { queryFn, retry: false, staleTime: Infinity },
+      queries: { queryFn: async () => null, retry: false, staleTime: Infinity },
     },
   });
-  client.setQueryData(["/api/devis", 42], devis);
-  client.setQueryData(["/api/projects", "9", "invoices"], []);
-  client.setQueryData(["/api/projects", "9", "certificat-invoice-links"], []);
-  client.setQueryData(["/api/projects", "9", "certificats"], []);
-  client.setQueryData(["/api/contractors"], [contractorData]);
-
+  client.setQueryData(["/api/devis", 42], devisData);
+  client.setQueryData(["/api/projects", "9", "invoices"], invoices);
+  client.setQueryData(["/api/projects", "9", "certificat-invoice-links"], links);
+  client.setQueryData(["/api/projects", "9", "certificats"], certificats);
   render(
     <QueryClientProvider client={client}>
-      <CertificatPanel
-        devisId={42}
-        projectId={9}
-        isArchived={false}
-        onCreateManual={onCreateManual}
-      />
+      <CertificatPanel devisId={42} projectId={9} />
     </QueryClientProvider>,
   );
-  return { onCreateManual };
 }
 
-beforeEach(() => {
-  toastSpy.mockReset();
-});
-
-describe("CertificatPanel creation routing", () => {
-  it("refetches cached-empty sources and opens grouped creation for a newly approved invoice", async () => {
-    const queryFn = vi.fn(async ({ queryKey }) => {
-      if (queryKey.at(-1) === "invoices") return [approvedInvoice];
-      if (queryKey.at(-1) === "certificat-invoice-links") return [];
-      if (queryKey[0] === "/api/contractors") return [contractor];
-      throw new Error(`Unexpected query ${queryKey.join("/")}`);
-    });
-    const onCreateManual = vi.fn();
-    renderPanel({ queryFn, onCreateManual });
-
-    expect(screen.getByTestId("button-create-certificat-42")).toHaveTextContent(
-      "New certificate",
-    );
-    fireEvent.click(screen.getByTestId("button-create-certificat-42"));
-
-    expect(await screen.findByTestId("grouped-source-dialog")).toHaveTextContent(
-      "88",
-    );
-    expect(onCreateManual).not.toHaveBeenCalled();
-    expect(queryFn).toHaveBeenCalledTimes(3);
-  });
-
-  it("keeps a supplier with no approved invoice blocked from manual creation", () => {
-    const onCreateManual = vi.fn();
+describe("CertificatPanel — status and claim links only", () => {
+  it("links invoices waiting for a certificate to their claim, with no create button", () => {
     renderPanel({
-      queryFn: vi.fn(),
-      contractorData: {
-        ...contractor,
-        archidocPartnerType: "supplier",
-      },
-      onCreateManual,
+      invoices: [
+        { id: 88, devisId: 42, contractorId: 7, status: "approved", datePaid: null, invoiceNumber: "F-88" },
+        { id: 89, devisId: 42, contractorId: 7, status: "draft", datePaid: null, invoiceNumber: "F-89" },
+      ],
     });
-
-    expect(screen.getByTestId("button-create-certificat-42")).toBeDisabled();
-    expect(screen.getByTestId("button-create-certificat-42")).toHaveTextContent(
-      "No eligible invoices",
-    );
-    expect(screen.queryByTestId("grouped-source-dialog")).not.toBeInTheDocument();
-    expect(onCreateManual).not.toHaveBeenCalled();
+    expect(screen.getByTestId("link-devis-claim-invoice-88")).toHaveAttribute("href", "/claims/invoice:88");
+    expect(screen.getByTestId("link-devis-claim-invoice-89")).toHaveAttribute("href", "/claims/invoice:89");
+    expect(screen.queryByTestId("button-create-certificat-42")).not.toBeInTheDocument();
   });
 
-  it("surfaces a refetch failure without opening either creation flow", async () => {
-    const queryFn = vi.fn(async ({ queryKey }) => {
-      if (queryKey.at(-1) === "invoices") {
-        throw new Error("Invoice refresh failed");
-      }
-      if (queryKey.at(-1) === "certificat-invoice-links") return [];
-      if (queryKey[0] === "/api/contractors") return [contractor];
-      throw new Error(`Unexpected query ${queryKey.join("/")}`);
+  it("links a pending deposit to its deposit claim", () => {
+    renderPanel({ devisData: { ...devis, acompteState: "pending" } });
+    expect(screen.getByTestId("link-devis-claim-deposit-42")).toHaveAttribute("href", "/claims/deposit:42");
+  });
+
+  it("opens a certificate's claim workspace instead of sending it here", () => {
+    renderPanel({
+      links: [{ invoiceId: 88, certificatId: 5 }],
+      certificats: [{
+        id: 5, contractorId: 7, status: "draft", certificateRef: "C-5", netToPayTtc: "100.00",
+        isSolde: false, acompteDevisId: null, sentAt: null, sentToEmail: null,
+      }],
     });
-    const onCreateManual = vi.fn();
-    renderPanel({ queryFn, onCreateManual });
+    expect(screen.getByTestId("badge-devis-cert-status-5")).toHaveTextContent("Draft");
+    expect(screen.getByTestId("link-devis-cert-open-5")).toHaveAttribute("href", "/claims/invoice:88");
+    expect(screen.queryByTestId("button-devis-send-cert-5")).not.toBeInTheDocument();
+  });
 
-    fireEvent.click(screen.getByTestId("button-create-certificat-42"));
-
-    await waitFor(() =>
-      expect(toastSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          title: "Impossible de préparer le certificat",
-          description: "Invoice refresh failed",
-          variant: "destructive",
-        }),
-      ),
-    );
-    expect(screen.queryByTestId("grouped-source-dialog")).not.toBeInTheDocument();
-    expect(onCreateManual).not.toHaveBeenCalled();
+  it("shows an empty state when nothing is waiting", () => {
+    renderPanel();
+    expect(screen.getByTestId("empty-certificat-42")).toBeInTheDocument();
   });
 });

@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { ArchitectInvoiceBadge } from "@/components/certificats/ArchitectInvoiceSection";
-import { useInvoiceAwareCertificatSend } from "@/hooks/use-invoice-aware-certificat-send";
 import { Amount } from "@/components/ui/amount";
 import { useMutation } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
@@ -365,8 +364,8 @@ interface UnsentCertificat {
  * Task #539 — "Awaiting certificat send" alert. Certificats that are ready
  * but never queued/sent are an important workflow stage that used to be
  * invisible outside each project. Card with count → dialog listing them,
- * modeled on the stuck-Gmail-messages dialog, with a per-row Send reusing
- * the exact same endpoint as the Communications tab.
+ * modeled on the stuck-Gmail-messages dialog. Each row opens the certificate,
+ * where it is checked and sent; there is no send shortcut here.
  */
 function UnsentCertificatsAlert() {
   const [open, setOpen] = useState(false);
@@ -375,22 +374,8 @@ function UnsentCertificatsAlert() {
     queryKey: ["/api/certificats/unsent"],
   });
 
-  const sendMutation = useInvoiceAwareCertificatSend<unknown, UnsentCertificat>({
-    target: (cert) => ({ projectId: cert.projectId, certId: cert.certificatId }),
-    onSuccess: (_data, cert) => {
-      toast({ title: "Certificat sent", description: cert.certificateRef });
-      refetch();
-      queryClient.invalidateQueries({ queryKey: ["/api/projects", String(cert.projectId), "certificats"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/projects", String(cert.projectId), "communications"] });
-    },
-    onError: (err: Error) => {
-      toast({ title: "Send failed", description: err.message, variant: "destructive" });
-    },
-  });
-
   return (
     <>
-      {sendMutation.confirmationDialog}
       <DashboardDisclosure title="Certificates awaiting dispatch" count={unsent?.length} defaultOpen
         summary="No successful client email recorded · dispatch task, not a payment request"
         issue={isLoading || error ? <DashboardQueryState loading={isLoading} error={error} retry={refetch} /> : undefined}>
@@ -426,7 +411,7 @@ function UnsentCertificatsAlert() {
             <div className="min-w-0 flex-1">
               <Link href={`/projets/${cert.projectId}`} className="text-xs font-semibold hover:underline">{cert.certificateRef}{cert.isSolde ? " · final certificate" : ""}</Link>
               <p className="text-[10px] text-muted-foreground">{cert.projectName} · {cert.contractorName}</p>
-              <p className="mt-1 text-[10px] text-muted-foreground">{cert.certificateStatus === "sent" ? "Marked sent · no successful email recorded" : "No successful client email recorded"}</p>
+              <p className="mt-1 text-[10px] text-muted-foreground">{cert.certificateStatus === "sent" ? "Marked sent · no successful email recorded" : "Draft · not yet issued or emailed"}</p>
             </div>
             <Button variant="outline" size="sm" className="text-[10px]" onClick={() => setOpen(true)}>Review dispatch</Button>
           </div>
@@ -440,7 +425,7 @@ function UnsentCertificatsAlert() {
             <DialogTitle>Certificats awaiting email</DialogTitle>
             <DialogDescription>
               These certificats de paiement do not have a successful client email on record.
-              Send them here, or open the project for the full context.
+              Open each one to check it and send it to the client.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-2 max-h-72 overflow-y-auto">
@@ -470,16 +455,14 @@ function UnsentCertificatsAlert() {
                     </p>
                   )}
                 </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-7 px-2 text-[10px] shrink-0"
-                  disabled={sendMutation.isPending}
-                  onClick={() => sendMutation.mutate(cert)}
-                  data-testid={`button-send-unsent-certificat-${cert.certificatId}`}
+                <Link
+                  href={`/certificats?projectId=${cert.projectId}&certificatId=${cert.certificatId}`}
+                  onClick={() => setOpen(false)}
+                  className="inline-flex h-7 shrink-0 items-center rounded-md border border-input bg-background px-2 text-[10px] font-medium hover:bg-accent"
+                  data-testid={`link-open-unsent-certificat-${cert.certificatId}`}
                 >
-                  Send
-                </Button>
+                  Open
+                </Link>
               </div>
             ))}
           </div>

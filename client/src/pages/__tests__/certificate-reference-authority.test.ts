@@ -14,8 +14,8 @@ describe("certificate reference UI authority", () => {
     expect(source).not.toContain("Reference is required");
   });
 
-  it("does not expose editable TVA amount or rate controls in either manual dialog", () => {
-    const projectDialog = fs.readFileSync(
+  it("does not expose editable TVA amount or rate controls in the manual dialog", () => {
+    const projectDetail = fs.readFileSync(
       path.resolve(process.cwd(), "client/src/pages/project-detail.tsx"),
       "utf8",
     );
@@ -24,12 +24,14 @@ describe("certificate reference UI authority", () => {
       "utf8",
     );
 
-    for (const source of [projectDialog, overviewDialog]) {
-      expect(source).not.toContain('name="tvaAmount"');
-      expect(source).not.toContain('name="tvaRateOverride"');
-      expect(source).not.toContain("input-cert-tva-rate-override");
-      expect(source).toContain("manual-preview");
-      expect(source).toContain("AutomaticTvaFields");
-    }
+    // The project page no longer creates certificates at all; the manual
+    // exception lives only on the Certificats page.
+    expect(projectDetail).not.toContain("AutomaticTvaFields");
+    expect(projectDetail).not.toContain('name="tvaAmount"');
+    expect(overviewDialog).not.toContain('name="tvaAmount"');
+    expect(overviewDialog).not.toContain('name="tvaRateOverride"');
+    expect(overviewDialog).not.toContain("input-cert-tva-rate-override");
+    expect(overviewDialog).toContain("manual-preview");
+    expect(overviewDialog).toContain("AutomaticTvaFields");
   });
 });

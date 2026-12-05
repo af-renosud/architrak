@@ -11,30 +11,25 @@ import { LuxuryCard } from "@/components/ui/luxury-card";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { TechnicalLabel } from "@/components/ui/technical-label";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ChevronDown, ChevronRight, FileText, Upload, FileUp, Loader2, Save, Calendar, Building2, Hash, Receipt, CheckCircle2, ShieldCheck, AlertTriangle, Trash2, Sparkles, ExternalLink, PieChart, FileStack, Award, BadgeCheck } from "lucide-react";
+import { ChevronDown, ChevronRight, FileText, Upload, FileUp, Loader2, Save, Calendar, Building2, Receipt, CheckCircle2, ShieldCheck, AlertTriangle, Trash2, Sparkles, ExternalLink, PieChart, FileStack, Award, BadgeCheck } from "lucide-react";
 import { Link } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient, projectScopedKey, ApiError } from "@/lib/queryClient";
+import { apiRequest, queryClient, projectScopedKey } from "@/lib/queryClient";
 import type { Invoice, Contractor, Devis } from "@shared/schema";
 import { getInvoiceUploadErrorTitle } from "@shared/invoice-upload-errors";
 import { invoiceRequestConflict } from "@shared/invoice-request-guard";
 import { AdvisoriesList, AdvisoryBadge } from "@/components/advisories/AdvisoriesList";
 import { TvaDerivedHint } from "@/components/ui/tva-derived-hint";
-import { type ReactNode } from "react";
 import { Amount } from "@/components/ui/amount";
-import { AcompteRecoveryNote } from "@/components/certificats/AcompteRecoveryNote";
 import type { CertificatDeductionExplanation } from "@shared/certificat-preview";
 import { formatCurrency as fmt } from "@/lib/utils";
-import { useInvoiceReviewAmounts } from "./invoice-review-amounts";
-import { InvoiceDepositContext, InvoiceAmountCalculationHint, InvoiceRequestConflictNotice } from "./InvoiceDepositContext";
+import { InvoiceRequestConflictNotice } from "./InvoiceDepositContext";
 import { InvoiceRequestResolutionDialog } from "./InvoiceRequestResolutionDialog";
 import { InvoiceRequestResolutionHistory } from "./InvoiceRequestResolutionHistory";
 import { LinkExistingCertificateDialog } from "./LinkExistingCertificateDialog";
@@ -116,413 +111,6 @@ interface CertificatPreview {
   } | null;
 }
 
-// Task #496 — read-only confirmation dialog: everything server-derived, the
-// operator verifies and confirms — nothing to type.
-function CreateCertificatDialog({
-  invoice,
-  contractorName,
-  projectId,
-  onClose,
-}: {
-  invoice: Invoice;
-  contractorName: string;
-  projectId: string;
-  onClose: () => void;
-}) {
-  const { toast } = useToast();
-  const requestConflict = invoiceRequestConflict(invoice);
-
-  const { data: preview, isLoading, error, refetch } = useQuery<CertificatPreview>({
-    queryKey: ["/api/invoices", invoice.id, "certificat-preview"],
-    enabled: !requestConflict,
-  });
-
-  const createMutation = useMutation({
-    mutationFn: async () => {
-      if (requestConflict) throw new Error(requestConflict);
-      const res = await apiRequest("POST", `/api/invoices/${invoice.id}/create-certificat`, {
-        issueDate: preview?.issueDate,
-      });
-      return res.json();
-    },
-    onSuccess: (cert: { certificateRef: string }) => {
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "certificats") });
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "certificat-invoice-links") });
-      toast({
-        title: `Certificat ${cert.certificateRef} créé`,
-        description: "Brouillon créé — retrouvez-le sur la page Certificats pour le vérifier et l'émettre.",
-      });
-      onClose();
-    },
-    onError: (err: Error) => {
-      toast({ title: "Création impossible", description: err.message, variant: "destructive" });
-    },
-  });
-
-  const row = (label: string, value: ReactNode, opts?: { bold?: boolean; testId?: string }) => (
-    <div className="flex items-center justify-between gap-4 py-1.5 border-b border-border/40 last:border-0">
-      <span className="text-[11px] uppercase tracking-wider text-muted-foreground">{label}</span>
-      <span className={`text-[13px] tabular-nums ${opts?.bold ? "font-bold text-[#0B2545]" : "text-foreground"}`} data-testid={opts?.testId}>
-        {value}
-      </span>
-    </div>
-  );
-  const isSupplier = preview?.derivation.certificateTrack === "supplier_direct_payment";
-  const supplier = preview?.supplierReadiness;
-
-  return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="max-w-lg" data-testid="dialog-create-certificat">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Award size={18} className="text-[#c1a27b]" />
-            {isSupplier ? "Autoriser le paiement direct fournisseur" : `Créer le certificat — Facture #${invoice.invoiceNumber}`}
-          </DialogTitle>
-          <DialogDescription>
-            {isSupplier ? "Vérifiez l'identité et les factures du fournisseur avant confirmation." : "Montants dérivés automatiquement de la facture et des certificats précédents. Vérifiez puis confirmez — rien à saisir."}
-          </DialogDescription>
-        </DialogHeader>
-
-        <InvoiceRequestConflictNotice message={requestConflict} testId="conflict-create-certificat" />
-        {isLoading ? (
-          <div className="space-y-2">
-            <Skeleton className="h-6 w-full" />
-            <Skeleton className="h-6 w-full" />
-            <Skeleton className="h-6 w-2/3" />
-          </div>
-        ) : error ? (
-          <p className="text-[13px] text-destructive" data-testid="text-certificat-preview-error">
-            {(error as Error).message}
-          </p>
-          ) : preview ? isSupplier ? (
-            <div className="space-y-3">
-              <div className="rounded-lg border border-emerald-700/25 bg-emerald-50/50 px-3 py-2" data-testid="supplier-readiness-summary">
-                <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-800">Paiement direct fournisseur prêt à autoriser</p>
-                {row("Fournisseur", supplier?.supplierName ?? contractorName)}
-                {row("SIRET", supplier?.siret ?? "Non communiqué")}
-                {row("Contact", [supplier?.contactName, supplier?.contactEmail].filter(Boolean).join(" · ") || "Non communiqué")}
-                {row("Mandat de paiement direct", [supplier?.assignmentStatus, supplier?.assignmentValidFrom && `depuis le ${supplier.assignmentValidFrom}`, supplier?.assignmentValidUntil && `jusqu'au ${supplier.assignmentValidUntil}`].filter(Boolean).join(" · ") || "Non communiqué")}
-              </div>
-              <div className="rounded-lg border border-border/60 px-3 py-2" data-testid={`supplier-source-row-${invoice.id}`}>
-                {row("Facture source", `#${invoice.invoiceNumber}`)}
-                {row("Montant HT", <Amount value={parseFloat(invoice.amountHt)} denomination="HT" />)}
-                {row("TVA", <Amount value={parseFloat(invoice.tvaAmount ?? "0")} denomination="TVA" />)}
-                {row("Montant TTC", <Amount value={parseFloat(invoice.amountTtc)} denomination="TTC" />, { bold: true })}
-              </div>
-            </div>
-          ) : (
-          <div className="space-y-3">
-            <div className="rounded-lg bg-muted/40 px-3 py-2">
-              {row("Référence", preview.nextRef, { testId: "text-preview-ref" })}
-              {row("Entreprise", contractorName)}
-              {row(
-                "Montant réclamé (période)",
-                <Amount value={preview.derivation.periodClaimHt} denomination="HT" />,
-                { testId: "text-preview-period" },
-              )}
-              {preview.derivation.mode === "situation" && (
-                <p className="text-[10px] text-muted-foreground pt-1">Dérivé de la situation liée à cette facture.</p>
-              )}
-            </div>
-            <div className="rounded-lg border border-border/60 px-3 py-2">
-              {row("Travaux cumulés HT", <Amount value={parseFloat(preview.derivation.totalWorksHt)} denomination="HT" />, { testId: "text-preview-total-works" })}
-              {row(
-                preview.derivation.priorCertificateRef
-                  ? `Paiements antérieurs (après ${preview.derivation.priorCertificateRef})`
-                  : "Paiements antérieurs",
-                <Amount value={parseFloat(preview.derivation.previousPayments)} denomination="HT" />,
-                { testId: "text-preview-previous" },
-              )}
-              {row("Retenue de garantie (cumul)", <Amount value={parseFloat(preview.deductions.retenueGarantie)} denomination="HT" />)}
-              {row("Compte prorata (période)", <Amount value={parseFloat(preview.deductions.periodProrataDeduction)} denomination="HT" />)}
-              {parseFloat(preview.deductions.periodAcompteRecoupment) > 0 &&
-                <>
-                  {row("Récupération acompte (période)", <>− <Amount value={parseFloat(preview.deductions.periodAcompteRecoupment)} denomination="HT" /></>)}
-                  <AcompteRecoveryNote recovery={preview.acompteRecovery} />
-                </>}
-              {row("Net à payer HT", <Amount value={parseFloat(preview.deductions.netToPayHt)} denomination="HT" />, { bold: true, testId: "text-preview-net-ht" })}
-              {row(
-                preview.deductions.tvaAutoliquidation ? "TVA (autoliquidation)" : `TVA (${preview.deductions.tvaRatePercent} %)`,
-                <Amount value={parseFloat(preview.deductions.tvaAmount)} denomination="TVA" />,
-              )}
-              {row("Net à payer TTC", <Amount value={parseFloat(preview.deductions.netToPayTtc)} denomination="TTC" />, { bold: true, testId: "text-preview-net-ttc" })}
-            </div>
-            <p className="text-[10px] text-muted-foreground">
-              Le certificat est créé en brouillon, lié à cette facture. Vous pourrez le vérifier et l'émettre depuis la page Certificats.
-            </p>
-          </div>
-        ) : null}
-
-        <div className="flex items-center justify-end gap-2 pt-1">
-          <Button variant="outline" onClick={onClose} data-testid="button-cancel-create-certificat">
-            Annuler
-          </Button>
-          <BlockedAction
-            actionLabel="Before creating this certificate"
-            requirements={[
-              ...(requestConflict ? [{ id: "conflict", message: "Resolve the invoice request conflict with an audited decision before creating a certificate.", href: `/projets/${projectId}?tab=factures&invoice=${invoice.id}`, linkLabel: "Go to invoice review" }] : []),
-              ...(!preview || error ? [{ id: "preview", kind: error ? "technical" as const : "waiting" as const, message: error ? `Certificate preview unavailable: ${(error as Error).message}` : "Checking the server-derived certificate amounts.", onResolve: () => { void refetch(); }, linkLabel: "Retry preview" }] : []),
-            ]}
-            className="bg-[#0B2545] hover:bg-[#0B2545]/90 text-white gap-1.5"
-            disabled={createMutation.isPending}
-            onClick={() => createMutation.mutate()}
-            data-testid={isSupplier ? "button-confirm-supplier-direct-payment" : "button-confirm-create-certificat"}
-          >
-            {createMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Award size={14} />}
-            {isSupplier ? "Confirmer le paiement direct fournisseur" : "Créer le certificat"}
-          </BlockedAction>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-// Multi-facture certificats — grouped confirmation dialog: one certificat
-// covering a SELECTION of factures from the same contractor. Same read-only
-// server-derived preview as the single dialog, plus the per-facture claims.
-export function CreateMultiCertificatDialog({
-  invoices,
-  contractorName,
-  contractorIban,
-  projectId,
-  context,
-  onClose,
-  onCreated,
-}: {
-  invoices: Invoice[];
-  contractorName: string;
-  contractorIban: string | null;
-  projectId: string;
-  context?: {
-    projectLabel: string;
-    devisLabel: string;
-  };
-  onClose: () => void;
-  onCreated: () => void;
-}) {
-  const { toast } = useToast();
-  const invoiceIds = invoices.map((i) => i.id);
-  const invoiceCountLabel = `${invoices.length} facture${invoices.length === 1 ? "" : "s"}`;
-  const requestConflicts = invoices.flatMap((invoice) => {
-    const message = invoiceRequestConflict(invoice);
-    return message ? [{ invoice, message }] : [];
-  });
-
-  const { data: preview, isLoading, error, refetch } = useQuery<CertificatPreview & {
-    derivation: CertificatPreview["derivation"] & {
-       invoices: Array<{ invoiceId: number; invoiceNumber: string; periodClaimHt: number; amountHt?: number | string; tvaAmount?: number | string; amountTtc?: number | string }>;
-    };
-  }>({
-    queryKey: [`/api/projects/${projectId}/certificats/from-invoices/preview`, invoiceIds.join(",")],
-    enabled: requestConflicts.length === 0,
-    queryFn: async () => {
-      const res = await apiRequest("POST", `/api/projects/${projectId}/certificats/from-invoices/preview`, { invoiceIds });
-      return res.json();
-    },
-  });
-
-  const createMutation = useMutation({
-    mutationFn: async () => {
-      if (requestConflicts.length) throw new Error(requestConflicts.map(({ invoice, message }) => `Facture #${invoice.invoiceNumber}: ${message}`).join("\n"));
-      const res = await apiRequest("POST", `/api/projects/${projectId}/certificats/from-invoices`, {
-        invoiceIds,
-        issueDate: preview?.issueDate,
-      });
-      return res.json();
-    },
-    onSuccess: (cert: { certificateRef: string }) => {
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "certificats") });
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "certificat-invoice-links") });
-      toast({
-        title: `Certificat ${cert.certificateRef} créé`,
-        description: `Brouillon créé couvrant ${invoiceCountLabel} — retrouvez-le sur la page Certificats.`,
-      });
-      onCreated();
-      onClose();
-    },
-    onError: (err: Error) => {
-      // Task #612 — the grouped-cert endpoint now blocks when the contractor
-      // has no IBAN on file, returning 422 BANKING_DETAILS_MISSING before any
-      // DB write. Surface the same human-readable message as the preview gate.
-      const code = err instanceof ApiError ? err.code : undefined;
-      const description = code === "BANKING_DETAILS_MISSING"
-        ? "Coordonnées bancaires manquantes — à compléter dans Archi Doc"
-        : err.message;
-      toast({ title: "Création impossible", description, variant: "destructive" });
-    },
-  });
-
-  const row = (label: string, value: ReactNode, opts?: { bold?: boolean; testId?: string }) => (
-    <div className="flex items-center justify-between gap-4 py-1.5 border-b border-border/40 last:border-0">
-      <span className="text-[11px] uppercase tracking-wider text-muted-foreground">{label}</span>
-      <span className={`text-[13px] tabular-nums ${opts?.bold ? "font-bold text-[#0B2545]" : "text-foreground"}`} data-testid={opts?.testId}>
-        {value}
-      </span>
-    </div>
-  );
-  const isSupplier = preview?.derivation.certificateTrack === "supplier_direct_payment";
-  const supplier = preview?.supplierReadiness;
-
-  return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="max-w-lg" data-testid="dialog-create-certificat-multi">
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <Award size={18} className="text-[#c1a27b]" />
-            {isSupplier
-              ? `Paiement direct fournisseur — ${invoiceCountLabel}`
-              : `Certificat — ${invoiceCountLabel}`}
-          </DialogTitle>
-          <DialogDescription>
-            {isSupplier ? `Autorisation unique de paiement direct au fournisseur ${contractorName}, sur les factures sélectionnées.` : `Un seul certificat couvrant les factures sélectionnées de ${contractorName}. Montants dérivés automatiquement — vérifiez puis confirmez.`}
-          </DialogDescription>
-        </DialogHeader>
-        {requestConflicts.map(({ invoice, message }) => (
-          <InvoiceRequestConflictNotice key={invoice.id} message={`Facture #${invoice.invoiceNumber}: ${message}`} testId={`conflict-create-certificat-multi-${invoice.id}`} />
-        ))}
-
-        {context && (
-          <div
-            className="grid grid-cols-1 gap-2 rounded-lg border border-[#0B2545]/15 bg-[#0B2545]/5 px-3 py-2 sm:grid-cols-2"
-            data-testid="context-certificat-source"
-          >
-            <div>
-              <p className="text-[9px] font-bold uppercase tracking-widest text-muted-foreground">Projet verrouillé</p>
-              <p className="text-[12px] font-semibold text-[#0B2545]">{context.projectLabel}</p>
-            </div>
-            <div>
-              <p className="text-[9px] font-bold uppercase tracking-widest text-muted-foreground">Devis verrouillé</p>
-              <p className="text-[12px] font-semibold text-[#0B2545]">{context.devisLabel}</p>
-            </div>
-          </div>
-        )}
-
-        {isLoading ? (
-          <div className="space-y-2">
-            <Skeleton className="h-6 w-full" />
-            <Skeleton className="h-6 w-full" />
-            <Skeleton className="h-6 w-2/3" />
-          </div>
-        ) : error ? (
-          <p className="text-[13px] text-destructive" data-testid="text-certificat-multi-preview-error">
-            {(error as Error).message}
-          </p>
-          ) : preview ? isSupplier ? (
-            <div className="space-y-3">
-              <div className="rounded-lg border border-emerald-700/25 bg-emerald-50/50 px-3 py-2" data-testid="supplier-readiness-summary">
-                <p className="text-[10px] font-bold uppercase tracking-widest text-emerald-800">Paiement direct fournisseur prêt à autoriser</p>
-                {row("Fournisseur", supplier?.supplierName ?? contractorName)}
-                {row("SIRET", supplier?.siret ?? "Non communiqué")}
-                {row("Contact", [supplier?.contactName, supplier?.contactEmail].filter(Boolean).join(" · ") || "Non communiqué")}
-                {row("Mandat de paiement direct", [supplier?.assignmentStatus, supplier?.assignmentValidFrom && `depuis le ${supplier.assignmentValidFrom}`, supplier?.assignmentValidUntil && `jusqu'au ${supplier.assignmentValidUntil}`].filter(Boolean).join(" · ") || "Non communiqué")}
-              </div>
-              <div className="rounded-lg border border-border/60 px-3 py-2">
-                {(preview.derivation.invoices ?? []).map((source) => {
-                  const original = invoices.find((invoice) => invoice.id === source.invoiceId);
-                  return <div key={source.invoiceId} className="border-b border-border/40 py-2 last:border-0" data-testid={`supplier-source-row-${source.invoiceId}`}>
-                    <p className="text-[11px] font-semibold">Facture #{source.invoiceNumber}</p>
-                    <div className="flex justify-between gap-2 text-[11px] text-muted-foreground"><Amount value={Number(source.amountHt ?? original?.amountHt ?? 0)} denomination="HT" /><Amount value={Number(source.tvaAmount ?? original?.tvaAmount ?? 0)} denomination="TVA" /><Amount value={Number(source.amountTtc ?? original?.amountTtc ?? 0)} denomination="TTC" /></div>
-                  </div>;
-                })}
-              </div>
-            </div>
-          ) : (
-          <div className="space-y-3">
-            <div className="rounded-lg bg-muted/40 px-3 py-2">
-              {row("Référence", preview.nextRef, { testId: "text-preview-multi-ref" })}
-              {row("Entreprise", contractorName)}
-              {(preview.derivation.invoices ?? []).map((r) => (
-                <div key={r.invoiceId} className="flex items-center justify-between gap-4 py-1 border-b border-border/40 last:border-0">
-                  <span className="text-[11px] text-muted-foreground">Facture #{r.invoiceNumber}</span>
-                  <span className="text-[12px] tabular-nums" data-testid={`text-preview-multi-claim-${r.invoiceId}`}>
-                    <Amount value={r.periodClaimHt} denomination="HT" />
-                  </span>
-                </div>
-              ))}
-              {row(
-                "Montant réclamé (période)",
-                <Amount value={preview.derivation.periodClaimHt} denomination="HT" />,
-                { bold: true, testId: "text-preview-multi-period" },
-              )}
-            </div>
-            <div className="rounded-lg border border-border/60 px-3 py-2">
-              {row("Travaux cumulés HT", <Amount value={parseFloat(preview.derivation.totalWorksHt)} denomination="HT" />, { testId: "text-preview-multi-total-works" })}
-              {row(
-                preview.derivation.priorCertificateRef
-                  ? `Paiements antérieurs (après ${preview.derivation.priorCertificateRef})`
-                  : "Paiements antérieurs",
-                <Amount value={parseFloat(preview.derivation.previousPayments)} denomination="HT" />,
-                { testId: "text-preview-multi-previous" },
-              )}
-              {row("Retenue de garantie (cumul)", <Amount value={parseFloat(preview.deductions.retenueGarantie)} denomination="HT" />)}
-              {row("Compte prorata (période)", <Amount value={parseFloat(preview.deductions.periodProrataDeduction)} denomination="HT" />)}
-              {parseFloat(preview.deductions.periodAcompteRecoupment) > 0 &&
-                <>
-                  {row("Récupération acompte (période)", <>− <Amount value={parseFloat(preview.deductions.periodAcompteRecoupment)} denomination="HT" /></>)}
-                  <AcompteRecoveryNote recovery={preview.acompteRecovery} />
-                </>}
-              {row("Net à payer HT", <Amount value={parseFloat(preview.deductions.netToPayHt)} denomination="HT" />, { bold: true, testId: "text-preview-multi-net-ht" })}
-              {row(
-                preview.deductions.tvaAutoliquidation ? "TVA (autoliquidation)" : `TVA (${preview.deductions.tvaRatePercent} %)`,
-                <Amount value={parseFloat(preview.deductions.tvaAmount)} denomination="TVA" />,
-              )}
-              {row("Net à payer TTC", <Amount value={parseFloat(preview.deductions.netToPayTtc)} denomination="TTC" />, { bold: true, testId: "text-preview-multi-net-ttc" })}
-            </div>
-            <p className="text-[10px] text-muted-foreground">
-              Le certificat est créé en brouillon, lié à chacune de ces factures. Vous pourrez le vérifier et l'émettre depuis la page Certificats.
-            </p>
-          </div>
-        ) : null}
-
-        {!isSupplier && !contractorIban && (
-          <div
-            className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2.5"
-            data-testid="banner-no-iban-multi"
-          >
-            <AlertTriangle size={14} className="text-destructive mt-0.5 shrink-0" />
-            <p className="text-[12px] text-destructive leading-snug">
-              IBAN indisponible dans le dossier ArchiTrak — l'émission du certificat sera bloquée. Enregistrez les coordonnées dans ArchiDoc, puis laissez la synchronisation se terminer.{" "}
-              <a href={invoices[0] ? `/entreprises/${invoices[0].contractorId}#banking` : "/entreprises"} className="underline font-medium">
-                Voir les coordonnées bancaires
-              </a>
-            </p>
-          </div>
-        )}
-
-        <div className="flex items-center justify-end gap-2 pt-1">
-          <Button variant="outline" onClick={onClose} data-testid="button-cancel-create-certificat-multi">
-            Annuler
-          </Button>
-          <BlockedAction
-            actionLabel="Before creating this grouped certificate"
-            requirements={[
-              ...requestConflicts.map(({ invoice }) => ({ id: `conflict-${invoice.id}`, message: `Resolve the request conflict on invoice #${invoice.invoiceNumber}.`, href: `/projets/${projectId}?tab=factures&invoice=${invoice.id}`, linkLabel: "Go to invoice review" })),
-              ...(!preview || error ? [{ id: "preview", kind: error ? "technical" as const : "waiting" as const, message: error ? `Grouped preview unavailable: ${(error as Error).message}` : "Checking the selected invoices and server-derived amounts.", onResolve: () => { void refetch(); }, linkLabel: "Retry preview" }] : []),
-            ]}
-            className="bg-[#0B2545] hover:bg-[#0B2545]/90 text-white gap-1.5"
-            disabled={createMutation.isPending}
-            onClick={() => createMutation.mutate()}
-            data-testid={isSupplier ? "button-confirm-supplier-direct-payment-multi" : "button-confirm-create-certificat-multi"}
-          >
-            {createMutation.isPending ? (
-              <Loader2 size={14} className="animate-spin" />
-            ) : !isSupplier && !contractorIban ? (
-              <AlertTriangle size={14} />
-            ) : (
-              <Award size={14} />
-            )}
-            {isSupplier
-              ? "Confirmer le paiement direct fournisseur"
-              : invoices.length === 1
-                ? "Créer le certificat"
-                : "Créer le certificat groupé"}
-          </BlockedAction>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 interface FacturesTabProps {
   projectId: string;
   contractors: Contractor[];
@@ -572,7 +160,6 @@ export function FacturesTab({ projectId, contractors, isArchived = false, onGoTo
     queryKey: projectScopedKey(projectId, "certificat-invoice-links"),
   });
   const certLinkByInvoice = new Map((certLinks ?? []).map((l) => [l.invoiceId, l]));
-  const [certDialogInvoice, setCertDialogInvoice] = useState<Invoice | null>(null);
   const [linkInvoiceId, setLinkInvoiceId] = useState<number | null>(null);
   const [paymentInvoice, setPaymentInvoice] = useState<{ invoice: Invoice; certificatId: number } | null>(null);
   const { data: projectPayments, error: projectPaymentsError } = useQuery<PaymentWithEvidence[]>({
@@ -580,9 +167,6 @@ export function FacturesTab({ projectId, contractors, isArchived = false, onGoTo
   });
   const [resolutionInvoice, setResolutionInvoice] = useState<Invoice | null>(null);
 
-  // Multi-facture certificats — selection of eligible factures (same contractor).
-  const [selectedForCert, setSelectedForCert] = useState<Set<number>>(new Set());
-  const [multiCertDialogOpen, setMultiCertDialogOpen] = useState(false);
   const certificateStatusRequirements: ActionRequirement[] = certLinks == null || certLinksError ? [{
     id: "certificate-status", kind: certLinksError ? "technical" : "waiting",
     message: certLinksError ? "Linked certificate status is unavailable." : "Checking linked certificate status.",
@@ -593,15 +177,6 @@ export function FacturesTab({ projectId, contractors, isArchived = false, onGoTo
     requestAnimationFrame(() => requestAnimationFrame(() => focusActionTarget(`[data-testid="${testId}"]`)));
   };
   const readOnlyRequirements: ActionRequirement[] = isArchived ? [{ id: "archived", kind: "readonly", message: "This project is archived. Restore the project before making changes." }] : [];
-  const toggleCertSelection = (invoiceId: number) => {
-    setSelectedForCert((prev) => {
-      const next = new Set(prev);
-      if (next.has(invoiceId)) next.delete(invoiceId);
-      else next.add(invoiceId);
-      return next;
-    });
-  };
-
   const contractorMap = new Map(contractors.map(c => [c.id, c.name]));
   const devisMap = new Map((devisList ?? []).map(d => [d.id, d]));
   const canDiscard = (invoice: Invoice) => certLinks != null && devisList != null && canBulkDiscardInvoice(
@@ -724,49 +299,8 @@ export function FacturesTab({ projectId, contractors, isArchived = false, onGoTo
         </Button>
       </div>
 
-      {selectedForCert.size > 0 && (() => {
-        const selectedInvoices = (invoices ?? []).filter((i) => selectedForCert.has(i.id));
-        const selectionHasConflict = selectedInvoices.some((invoice) => !!invoiceRequestConflict(invoice));
-        const selTotalHt = selectedInvoices.reduce((s, i) => s + parseFloat(i.amountHt), 0);
-        const selContractor = selectedInvoices[0] ? contractorMap.get(selectedInvoices[0].contractorId) : "";
-        return (
-          <div
-            className="flex items-center justify-between gap-3 flex-wrap rounded-2xl border border-[#0B2545]/20 bg-[#0B2545]/5 px-4 py-3"
-            data-testid="bar-certificat-selection"
-          >
-            <div className="text-[12px] text-[#0B2545]">
-              <span className="font-bold" data-testid="text-certificat-selection-count">{selectedInvoices.length}</span>{" "}
-              facture{selectedInvoices.length > 1 ? "s" : ""} sélectionnée{selectedInvoices.length > 1 ? "s" : ""}
-              {selContractor ? ` — ${selContractor}` : ""} · <Amount value={selTotalHt} denomination="HT" />
-            </div>
-            <div className="flex items-center gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setSelectedForCert(new Set())} data-testid="button-clear-certificat-selection">
-                <span className="text-[9px] font-bold uppercase tracking-widest">Effacer</span>
-              </Button>
-              <BlockedAction
-                actionLabel="Before creating a grouped certificate"
-                requirements={[
-                  ...readOnlyRequirements,
-                  ...certificateStatusRequirements,
-                  ...(selectedInvoices.length < 2 ? [{ id: "selection", message: "Select at least two eligible invoices from the same contractor.", onResolve: () => { const candidate = invoices?.find(invoice => invoice.status === "approved" && !certLinkByInvoice.has(invoice.id) && invoice.contractorId === selectedInvoices[0]?.contractorId && !selectedForCert.has(invoice.id)); focusActionTarget(`[data-testid="checkbox-select-facture-${candidate?.id ?? selectedInvoices[0]?.id}"]`); }, linkLabel: "Go to invoice selection" }] : []),
-                  ...(selectionHasConflict ? [{ id: "conflicts", message: "A selected invoice has an unresolved request conflict.", onResolve: () => { const invoice = selectedInvoices.find(item => invoiceRequestConflict(item)); if (invoice) revealInvoice(invoice.id, `button-resolve-invoice-request-${invoice.id}`); }, linkLabel: "Go to request conflict" }] : []),
-                ]}
-                size="sm"
-                className="bg-[#0B2545] hover:bg-[#0B2545]/90 text-white gap-1.5"
-                onClick={() => setMultiCertDialogOpen(true)}
-                data-testid={contractors.find((c) => c.id === selectedInvoices[0]?.contractorId)?.archidocPartnerType === "supplier" ? "button-create-supplier-direct-payment-multi" : "button-create-certificat-multi"}
-                title={selectedInvoices.length < 2 ? "Sélectionnez au moins 2 factures" : undefined}
-              >
-                <Award size={13} />
-                <span className="text-[10px] font-bold uppercase tracking-widest">{contractors.find((c) => c.id === selectedInvoices[0]?.contractorId)?.archidocPartnerType === "supplier" ? `Paiement direct fournisseur (${selectedInvoices.length})` : `Certificat groupé (${selectedInvoices.length})`}</span>
-              </BlockedAction>
-            </div>
-          </div>
-        );
-      })()}
-
       {(!!invoices?.length || bulk.result) && <BulkDocumentActions selection={bulk} action="Discard drafts" disabled={isArchived}
-            eligibilityHint="Draft invoices only; paid, certified and linked deposit evidence is excluded. Separate from certificate selection."
+            eligibilityHint="Draft invoices only; paid, certified and linked deposit evidence is excluded."
             description="Permanently delete these draft invoice records. This cannot be undone. This does not void quotations or delete the original intake evidence." />}
       {invoices && invoices.length > 0 ? (
         <div className="space-y-3">
@@ -775,16 +309,6 @@ export function FacturesTab({ projectId, contractors, isArchived = false, onGoTo
             const dv = devisMap.get(inv.devisId);
             const contractor = contractors.find((c) => c.id === inv.contractorId);
             const isSupplier = contractor?.archidocPartnerType === "supplier";
-            const isEligibleForCert =
-              !certLinkByInvoice.get(inv.id) &&
-              dv?.acompteInvoiceId !== inv.id &&
-              inv.status === "approved" &&
-              inv.datePaid == null &&
-              !isArchived;
-            const selectionContractorId = selectedForCert.size > 0
-              ? (invoices ?? []).find((i) => selectedForCert.has(i.id))?.contractorId ?? null
-              : null;
-            const wrongContractor = selectionContractorId != null && inv.contractorId !== selectionContractorId;
             return (
               <div key={inv.id} id={`facture-${inv.id}`}>
                 <LuxuryCard data-testid={`card-facture-${inv.id}`}>
@@ -795,23 +319,6 @@ export function FacturesTab({ projectId, contractors, isArchived = false, onGoTo
                   >
                     <div className="flex items-center gap-3 flex-wrap min-w-0 flex-1">
                       <BulkDocumentCheckbox selection={bulk} id={inv.id} name={`draft invoice ${inv.invoiceNumber}`} eligible={canDiscard(inv)} />
-                      {isEligibleForCert && (
-                        <BlockedAction
-                          actionLabel="Before selecting this invoice"
-                          aria-label={`Select invoice ${inv.invoiceNumber} for grouped certificate`}
-                          role="checkbox"
-                          aria-checked={selectedForCert.has(inv.id)}
-                          requirements={[
-                            ...certificateStatusRequirements,
-                            ...(wrongContractor ? [{ id: "contractor", message: "A grouped certificate can cover only one contractor. Clear the current selection first.", onResolve: () => setSelectedForCert(new Set()), linkLabel: "Clear current selection" }] : []),
-                            ...(requestConflict ? [{ id: "conflict", message: "Resolve this invoice's request conflict before selecting it.", onResolve: () => revealInvoice(inv.id, `button-resolve-invoice-request-${inv.id}`), linkLabel: "Go to request conflict" }] : []),
-                          ]}
-                          className="h-4 w-4 accent-[#0B2545] cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
-                          title={requestConflict ?? (wrongContractor ? "Un certificat groupé couvre les factures d'une seule entreprise" : "Sélectionner pour un certificat groupé")}
-                          onClick={() => toggleCertSelection(inv.id)}
-                          data-testid={`checkbox-select-facture-${inv.id}`}
-                        >{selectedForCert.has(inv.id) && <CheckCircle2 size={12} />}</BlockedAction>
-                      )}
                       {expandedInvoice === inv.id ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
@@ -859,7 +366,7 @@ export function FacturesTab({ projectId, contractors, isArchived = false, onGoTo
                               ...readOnlyRequirements,
                               ...(reason && !isArchived && !certificateStatusRequirements.length ? [{
                                 id: "certificate", message: link ? "This certificate is not open for payment recording. Review its status and shared ledger." : "An issued certificate linked to this invoice is required. Create and issue it before recording payment.",
-                                ...(link ? { href: `/certificats?projectId=${projectId}&certificatId=${link.certificatId}`, linkLabel: "Go to certificate" } : dv?.acompteInvoiceId === inv.id || inv.datePaid != null ? {} : { onResolve: () => { const target = document.querySelector(`[data-testid="button-create-certificat-facture-${inv.id}"], [data-testid="button-create-supplier-direct-payment-facture-${inv.id}"]`); if (target) focusActionTarget(`[data-testid="${target.getAttribute("data-testid")}"]`); else revealInvoice(inv.id, inv.status === "pending" ? `button-approve-invoice-${inv.id}` : `button-confirm-draft-${inv.id}`); }, linkLabel: inv.status === "approved" ? "Go to certificate creation" : "Go to invoice review" }),
+                                ...(link ? { href: `/certificats?projectId=${projectId}&certificatId=${link.certificatId}`, linkLabel: "Go to certificate" } : dv?.acompteInvoiceId === inv.id || inv.datePaid != null ? {} : { href: `/claims/invoice:${inv.id}`, linkLabel: "Open claim" }),
                               }] : []),
                             ]} variant="outline" size="sm" className="h-8 text-[10px] gap-1.5" title={reason ?? "Ouvrir le journal partagé du certificat"} onClick={() => { if (link) setPaymentInvoice({ invoice: inv, certificatId: link.certificatId }); }} data-testid={`button-record-client-payment-${inv.id}`}>
                               <Receipt size={12} /> Enregistrer un paiement client
@@ -888,31 +395,32 @@ export function FacturesTab({ projectId, contractors, isArchived = false, onGoTo
                             </Link>
                           );
                         }
-                        if (
-                          isAcompteInvoice ||
-                          inv.status !== "approved" ||
-                          inv.datePaid != null
-                        ) return null;
+                        if (isAcompteInvoice || inv.datePaid != null) return null;
+                        if (inv.status === "draft" || inv.status === "pending") {
+                          return (
+                            <Link
+                              href={`/claims/invoice:${inv.id}`}
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#0B2545] px-4 text-white shadow-sm hover:bg-[#0B2545]/90"
+                              data-testid={`link-facture-check-claim-${inv.id}`}
+                            >
+                              <ShieldCheck size={13} />
+                              <span className="text-[10px] font-bold uppercase tracking-widest">Check claim</span>
+                            </Link>
+                          );
+                        }
+                        if (inv.status !== "approved") return null;
                         return (
                           <div className="flex flex-wrap items-center gap-2">
-                          <BlockedAction
-                            actionLabel="Before creating a certificate"
-                            requirements={[
-                              ...readOnlyRequirements,
-                              ...certificateStatusRequirements,
-                              ...(requestConflict ? [{ id: "conflict", message: "Resolve the invoice request conflict before creating a certificate.", onResolve: () => revealInvoice(inv.id, `button-resolve-invoice-request-${inv.id}`), linkLabel: "Go to request conflict" }] : []),
-                            ]}
-                            size="sm"
-                            className="h-8 px-4 gap-1.5 bg-[#0B2545] hover:bg-[#0B2545]/90 text-white shadow-sm"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setCertDialogInvoice(inv);
-                            }}
-                            data-testid={isSupplier ? `button-create-supplier-direct-payment-facture-${inv.id}` : `button-create-certificat-facture-${inv.id}`}
+                          <Link
+                            href={`/claims/invoice:${inv.id}`}
+                            onClick={(e) => e.stopPropagation()}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-md bg-[#0B2545] px-4 text-white shadow-sm hover:bg-[#0B2545]/90"
+                            data-testid={`link-facture-open-claim-${inv.id}`}
                           >
                             <Award size={13} />
-                            <span className="text-[10px] font-bold uppercase tracking-widest">{isSupplier ? "Paiement direct fournisseur" : "Créer le certificat"}</span>
-                          </BlockedAction>
+                            <span className="text-[10px] font-bold uppercase tracking-widest">{isSupplier ? "Open claim · paiement direct" : "Open claim · certify"}</span>
+                          </Link>
                           <BlockedAction
                             actionLabel="Before linking to an existing certificate"
                             requirements={[
@@ -1050,29 +558,6 @@ export function FacturesTab({ projectId, contractors, isArchived = false, onGoTo
         onClose={() => setLinkInvoiceId(null)}
       />}
 
-      {multiCertDialogOpen && (() => {
-        const selectedInvoices = (invoices ?? []).filter((i) => selectedForCert.has(i.id));
-        if (selectedInvoices.length < 2) return null;
-        return (
-          <CreateMultiCertificatDialog
-            invoices={selectedInvoices}
-            contractorName={contractorMap.get(selectedInvoices[0].contractorId) ?? `#${selectedInvoices[0].contractorId}`}
-            contractorIban={contractors.find((c) => c.id === selectedInvoices[0].contractorId)?.iban ?? null}
-            projectId={projectId}
-            onClose={() => setMultiCertDialogOpen(false)}
-            onCreated={() => setSelectedForCert(new Set())}
-          />
-        );
-      })()}
-
-      {certDialogInvoice && (
-        <CreateCertificatDialog
-          invoice={(invoices ?? []).find((invoice) => invoice.id === certDialogInvoice.id) ?? certDialogInvoice}
-          contractorName={contractorMap.get(certDialogInvoice.contractorId) ?? `#${certDialogInvoice.contractorId}`}
-          projectId={projectId}
-          onClose={() => setCertDialogInvoice(null)}
-        />
-      )}
       {resolutionInvoice && (
         <InvoiceRequestResolutionDialog invoice={resolutionInvoice} onClose={() => setResolutionInvoice(null)} />
       )}
@@ -1160,48 +645,21 @@ function ConfidenceIndicator({ score }: { score: number }) {
   );
 }
 
-function DraftReviewPanel({ invoice, projectId, devis, isArchived = false, onResolveRequest }: {
+/**
+ * Draft invoice summary. Confirming and approving now happen together in the
+ * claim workspace ("Claim checked"), with the PDF beside the figures; this
+ * panel keeps the extraction warnings, request resolution and Discard.
+ */
+function DraftReviewPanel({ invoice, projectId, isArchived = false, onResolveRequest }: {
   invoice: Invoice;
   projectId: string;
-  devis?: Devis;
   isArchived?: boolean;
   onResolveRequest: () => void;
 }) {
   const { toast } = useToast();
   const warnings = (invoice.validationWarnings as ValidationWarning[] | null) ?? [];
   const confidence = invoice.aiConfidence ?? 50;
-
-  const amountReview = useInvoiceReviewAmounts(invoice.aiExtractedData, invoice.amountHt, invoice.amountTtc);
-  const { amountHt: editAmountHt, amountTtc: editAmountTtc } = amountReview;
-  const [editInvoiceNumber, setEditInvoiceNumber] = useState(String(invoice.invoiceNumber));
-  const [editDateIssued, setEditDateIssued] = useState(invoice.dateIssued ?? "");
-  const [manualReviewConfirmed, setManualReviewConfirmed] = useState(false);
-
-  const fieldWarnings = (field: string) => warnings.filter(w => w.field === field);
-
-  const confirmMutation = useMutation({
-    mutationFn: async () => {
-      if (!amountReview.validAmounts) throw new Error("Enter valid HT and TTC amounts before confirming.");
-      if (amountReview.requestConflict) throw new Error(amountReview.requestConflict);
-      const corrections: Record<string, any> = {};
-      if (editAmountHt !== invoice.amountHt) corrections.amountHt = editAmountHt;
-      if (editAmountTtc !== invoice.amountTtc) corrections.amountTtc = editAmountTtc;
-      if (editInvoiceNumber !== String(invoice.invoiceNumber)) corrections.invoiceNumber = editInvoiceNumber;
-      if (editDateIssued !== (invoice.dateIssued ?? "")) corrections.dateIssued = editDateIssued || null;
-      if (invoice.manualIntakeReviewRequired) corrections.manualReviewConfirmed = manualReviewConfirmed;
-
-      const res = await apiRequest("POST", `/api/invoices/${invoice.id}/confirm`, corrections);
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "invoices") });
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "financial-summary") });
-      toast({ title: "Invoice confirmed", description: "Invoice moved to pending — ready for approval" });
-    },
-    onError: (error: Error) => {
-      toast({ title: "Confirmation failed", description: error.message, variant: "destructive" });
-    },
-  });
+  const requestConflict = invoiceRequestConflict(invoice);
 
   const discardMutation = useMutation({
     mutationFn: async () => {
@@ -1223,8 +681,8 @@ function DraftReviewPanel({ invoice, projectId, devis, isArchived = false, onRes
         <div className="flex items-center gap-3 flex-wrap">
           <Sparkles size={16} className="text-blue-600" />
           <div>
-            <p className="text-[13px] font-semibold text-blue-800">AI-Extracted Invoice — Review Required</p>
-            <p className="text-[10px] text-blue-600 mt-0.5">Verify the values below, edit if needed, then confirm to proceed</p>
+            <p className="text-[13px] font-semibold text-blue-800">AI-Extracted Invoice — Check Required</p>
+            <p className="text-[10px] text-blue-600 mt-0.5">Check the figures against the PDF in the claim workspace, then mark the claim checked.</p>
           </div>
         </div>
         <ConfidenceIndicator score={confidence} />
@@ -1244,16 +702,6 @@ function DraftReviewPanel({ invoice, projectId, devis, isArchived = false, onRes
           ))}
         </div>
       )}
-      {invoice.manualIntakeReviewRequired && (
-        <label className="flex items-start gap-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
-          <Checkbox
-            checked={manualReviewConfirmed}
-            onCheckedChange={(value) => setManualReviewConfirmed(value === true)}
-            data-testid={`checkbox-manual-invoice-review-${invoice.id}`}
-          />
-          <span>I reviewed this manually submitted PDF and verified the invoice number, target devis, HT, and TTC values.</span>
-        </label>
-      )}
 
       <div className="space-y-1.5">
         <p className="text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
@@ -1262,79 +710,12 @@ function DraftReviewPanel({ invoice, projectId, devis, isArchived = false, onRes
         <AdvisoriesList subject={{ type: "invoice", id: invoice.id }} />
       </div>
 
-      <InvoiceRequestConflictNotice message={amountReview.requestConflict} testId={`conflict-draft-invoice-${invoice.id}`} />
-      {amountReview.requestConflict && (
-        <Button variant="outline" size="sm" disabled={isArchived || confirmMutation.isPending || discardMutation.isPending} onClick={onResolveRequest}>
+      <InvoiceRequestConflictNotice message={requestConflict} testId={`conflict-draft-invoice-${invoice.id}`} />
+      {requestConflict && (
+        <Button variant="outline" size="sm" disabled={isArchived || discardMutation.isPending} onClick={onResolveRequest}>
           Resolve request with audited decision
         </Button>
       )}
-
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div className="sm:col-span-2">
-          <p className="text-[13px] font-semibold text-[#0B2545]">Amount requested on this invoice</p>
-          <p className="text-[11px] text-muted-foreground">Confirm only this payment request, not the full quotation totals. Check these amounts against the source PDF.</p>
-        </div>
-        <div>
-          <label className="text-[10px] font-semibold text-foreground block mb-1">
-            Amount HT
-            {fieldWarnings("amountHt").length > 0 && <Badge variant="destructive" className="ml-1 text-[8px]">Flagged</Badge>}
-          </label>
-          <Input
-            aria-label="Amount HT"
-            type="number"
-            step="0.01"
-            min="0"
-            value={editAmountHt}
-            onChange={(e) => amountReview.editAmount(e.target.value, "ht")}
-            disabled={isArchived || confirmMutation.isPending || discardMutation.isPending}
-            className="text-[12px]"
-            data-testid={`input-draft-ht-${invoice.id}`}
-          />
-        </div>
-        <div>
-          <label className="text-[10px] font-semibold text-foreground block mb-1">
-            Amount TTC
-            {fieldWarnings("amountTtc").length > 0 && <Badge variant="destructive" className="ml-1 text-[8px]">Flagged</Badge>}
-          </label>
-          <Input
-            aria-label="Amount TTC"
-            type="number"
-            step="0.01"
-            min="0"
-            value={editAmountTtc}
-            onChange={(e) => amountReview.editAmount(e.target.value, "ttc")}
-            disabled={isArchived || confirmMutation.isPending || discardMutation.isPending}
-            className="text-[12px]"
-            data-testid={`input-draft-ttc-${invoice.id}`}
-          />
-        </div>
-        <div className="sm:col-span-2">
-          <InvoiceAmountCalculationHint review={amountReview} invoiceId={invoice.id} />
-        </div>
-        <div className="sm:col-span-2">
-          <InvoiceDepositContext review={amountReview} invoiceId={invoice.id} disabled={isArchived || confirmMutation.isPending || discardMutation.isPending} />
-        </div>
-        <div>
-          <label className="text-[10px] font-semibold text-foreground block mb-1">Invoice Number</label>
-          <Input
-            type="text"
-            value={editInvoiceNumber}
-            onChange={(e) => setEditInvoiceNumber(e.target.value)}
-            className="text-[12px]"
-            data-testid={`input-draft-invoice-number-${invoice.id}`}
-          />
-        </div>
-        <div>
-          <label className="text-[10px] font-semibold text-foreground block mb-1">Date Issued</label>
-          <Input
-            type="date"
-            value={editDateIssued}
-            onChange={(e) => setEditDateIssued(e.target.value)}
-            className="text-[12px]"
-            data-testid={`input-draft-date-${invoice.id}`}
-          />
-        </div>
-      </div>
 
       <div className="flex items-center justify-end gap-2 flex-wrap">
         <Button
@@ -1342,7 +723,7 @@ function DraftReviewPanel({ invoice, projectId, devis, isArchived = false, onRes
           size="sm"
           className="gap-1.5 text-rose-600 border-rose-200"
           onClick={() => discardMutation.mutate()}
-          disabled={discardMutation.isPending || confirmMutation.isPending || isArchived}
+          disabled={discardMutation.isPending || isArchived}
           data-testid={`button-discard-draft-${invoice.id}`}
         >
           {discardMutation.isPending ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={12} />}
@@ -1350,25 +731,14 @@ function DraftReviewPanel({ invoice, projectId, devis, isArchived = false, onRes
             {discardMutation.isPending ? "Deleting..." : "Discard"}
           </span>
         </Button>
-        <BlockedAction
-          actionLabel="Before confirming this invoice"
-          requirements={[
-            ...(isArchived ? [{ id: "archived", kind: "readonly" as const, message: "This project is archived. Restore it before confirming invoices." }] : []),
-            ...(!amountReview.validAmounts ? [{ id: "amounts", message: "Enter valid HT and TTC amounts for this invoice request.", onResolve: () => focusActionTarget(`[data-testid="input-draft-ht-${invoice.id}"]`), linkLabel: "Go to invoice amounts" }] : []),
-            ...(amountReview.requestConflict ? [{ id: "conflict", message: "Resolve the invoice request conflict with an audited decision.", onResolve: onResolveRequest, linkLabel: "Go to request resolution" }] : []),
-            ...(invoice.manualIntakeReviewRequired && !manualReviewConfirmed ? [{ id: "manual-review", message: "Review the manually submitted PDF and confirm its number, target quotation and amounts.", onResolve: () => focusActionTarget(`[data-testid="checkbox-manual-invoice-review-${invoice.id}"]`), linkLabel: "Go to manual review" }] : []),
-          ]}
-          size="sm"
-          className="gap-1.5"
-          onClick={() => confirmMutation.mutate()}
-          disabled={confirmMutation.isPending || discardMutation.isPending}
-          data-testid={`button-confirm-draft-${invoice.id}`}
+        <Link
+          href={`/claims/invoice:${invoice.id}`}
+          className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-primary-foreground hover:bg-primary/90"
+          data-testid={`link-check-claim-draft-${invoice.id}`}
         >
-          {confirmMutation.isPending ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />}
-          <span className="text-[9px] font-bold uppercase tracking-widest">
-            {confirmMutation.isPending ? "Confirming..." : "Confirm Invoice"}
-          </span>
-        </BlockedAction>
+          <CheckCircle2 size={12} />
+          <span className="text-[9px] font-bold uppercase tracking-widest">Check claim</span>
+        </Link>
       </div>
     </div>
   );
@@ -1398,29 +768,6 @@ function InvoiceDetailInline({ invoice, projectId, devis, contractorName, isArch
     },
     onError: (error: Error) => {
       toast({ title: "Failed to save notes", description: error.message, variant: "destructive" });
-    },
-  });
-
-  const approveMutation = useMutation({
-    mutationFn: async () => {
-      if (requestConflict) throw new Error(requestConflict);
-      const res = await apiRequest("POST", `/api/invoices/${invoice.id}/approve`);
-      return res.json();
-    },
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "invoices") });
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "fees") });
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "fee-entries") });
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "financial-summary") });
-      const commission = data.commissionAmount;
-      if (commission > 0) {
-        toast({ title: "Invoice approved", description: `${fmt(commission)} commission added to Honoraires` });
-      } else {
-        toast({ title: "Invoice approved", description: "No commission rate set — set Honoraires % in the project header" });
-      }
-    },
-    onError: (error: Error) => {
-      toast({ title: "Approval failed", description: error.message, variant: "destructive" });
     },
   });
 
@@ -1459,7 +806,6 @@ function InvoiceDetailInline({ invoice, projectId, devis, contractorName, isArch
           key={JSON.stringify((invoice.aiExtractedData as Record<string, unknown> | null)?._requestResolution ?? null)}
           invoice={invoice}
           projectId={projectId}
-          devis={devis}
           isArchived={isArchived}
           onResolveRequest={onResolveRequest}
         />
@@ -1469,7 +815,7 @@ function InvoiceDetailInline({ invoice, projectId, devis, contractorName, isArch
         <div className="p-4 rounded-xl border-2 border-amber-200 bg-amber-50/50 flex items-center justify-between gap-3">
           <div>
             <p className="text-[13px] font-semibold text-amber-800">Pending Approval</p>
-            <p className="text-[10px] text-amber-600 mt-0.5">Review the extracted data below, then approve to calculate commission</p>
+            <p className="text-[10px] text-amber-600 mt-0.5">Check the claim in its workspace; marking it checked approves the invoice and records the commission.</p>
           </div>
           <Button
             variant="outline"
@@ -1480,22 +826,14 @@ function InvoiceDetailInline({ invoice, projectId, devis, contractorName, isArch
           >
             <span className="text-[10px] font-bold uppercase tracking-widest">Reopen Review</span>
           </Button>
-          <BlockedAction
-            actionLabel="Before approving this invoice"
-            requirements={[
-              ...(isArchived ? [{ id: "archived", kind: "readonly" as const, message: "This project is archived. Restore it before approving invoices." }] : []),
-              ...(requestConflict ? [{ id: "conflict", message: "Resolve the invoice request conflict before approval.", onResolve: onResolveRequest, linkLabel: "Go to request resolution" }] : []),
-            ]}
-            onClick={() => approveMutation.mutate()}
-            disabled={approveMutation.isPending}
-            className="bg-emerald-600 hover:bg-emerald-700 text-white gap-1.5"
-            data-testid={`button-approve-invoice-${invoice.id}`}
+          <Link
+            href={`/claims/invoice:${invoice.id}`}
+            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-emerald-600 px-4 text-white hover:bg-emerald-700"
+            data-testid={`link-check-claim-pending-${invoice.id}`}
           >
-            {approveMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <ShieldCheck size={14} />}
-            <span className="text-[10px] font-bold uppercase tracking-widest">
-              {approveMutation.isPending ? "Approving..." : "Approve Invoice"}
-            </span>
-          </BlockedAction>
+            <ShieldCheck size={14} />
+            <span className="text-[10px] font-bold uppercase tracking-widest">Check claim</span>
+          </Link>
         </div>
       )}
 

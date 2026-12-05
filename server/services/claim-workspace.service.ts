@@ -199,7 +199,10 @@ export async function getClaimWorkspace(key: string): Promise<ClaimWorkspaceResp
 
   // The send route applies the lot / English-description rule to
   // contractor-works certificates only; supplier certificates never need it.
-  const heldCertificat = held ?? heldDeposit ?? null;
+  const heldRow = held ?? heldDeposit ?? null;
+  const heldCertificat = heldRow
+    ? { ...heldRow, delivered: (await storage.getCertificatSentComms([heldRow.id])).has(heldRow.id) }
+    : null;
   const sendBlockers = heldCertificat?.track !== "contractor_works" ? [] : (await storage.getDevisByProject(project.id))
     .filter((d) => d.contractorId === contractorId && d.status !== "void")
     .map((d) => ({ devisId: d.id, devisCode: d.devisCode, missingLot: !d.lotId, missingEnglish: !d.descriptionUk || d.descriptionUk.trim() === "" }))

@@ -236,3 +236,27 @@ Kept regardless (not on the list): reissue, late invoice association, payment
 recording and email-detected payment confirmation, Inbox deposit "paid"
 confirmation (records a payment, creates no certificate), request
 resolution, and every calculation, seal, lock and ledger service.
+
+### 8.1 Removal carried out (5 December 2026)
+
+The architect approved R1–R10, R12 and R13 and kept R11. All approved items
+are now removed:
+
+| # | What the screen shows now |
+|---|---|
+| R1–R3 | Each invoice row in Payments › Factures shows its status and an "Open claim" link (`/claims/invoice:<id>`); drafts and pending invoices link to the claim's check step. No create, multi-select, confirm or approve buttons. Discard, request resolution, Reopen and payment recording stay. |
+| R4 | Situations show status and links into the claim (`/claims/situation:<id>`). Upload invoice and "Unlink invoice" stay. |
+| R5 | The quotation certificate panel is a status view with claim links. |
+| R6 | The deposit on the quotation card links to its deposit claim (`/claims/deposit:<devisId>`). Mark paid stays. |
+| R7 | The certificate chooser offers only the manual exception; invoice-based certificates start from "To certify". |
+| R8 | The manual form exists once, on the Certificats page. The project Certificats tab lists certificates and links to "To certify" and the Certificats page. |
+| R9 | No "Mark Ready" step. Older "Ready" certificates display as Draft and can still be sent. |
+| R10 | Certificate lists, the project tab, the Communications tab and the quotation panel no longer send; they link to the certificate. |
+| R11 (kept) | Send in the certificate detail dialog is the single fallback for certificates without a claim. |
+| R12 | Today's "awaiting dispatch" list keeps its rows, each with an "Open" link. |
+| R13 | `POST /api/invoices/:id/create-certificat` is gone; the workspace uses `from-invoices`. |
+
+Old links (`?tab=`, `certificatId=`, `invoice=`) still open the same pages.
+A test (`client/src/components/claims/__tests__/claim-workspace-no-bypass.test.ts`)
+fails if any screen outside the workspace calls a create, approve or send
+endpoint again.

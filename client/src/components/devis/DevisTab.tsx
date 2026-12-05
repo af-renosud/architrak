@@ -44,7 +44,6 @@ import { getDevisUploadErrorTitle } from "@shared/devis-upload-errors";
 import { getInvoiceUploadErrorTitle } from "@shared/invoice-upload-errors";
 import { useQuery, useMutation, useIsMutating } from "@tanstack/react-query";
 import { useToast } from "@/hooks/use-toast";
-import { ToastAction } from "@/components/ui/toast";
 import { useAuth } from "@/hooks/use-auth";
 import { apiRequest, queryClient, ApiError, projectScopedKey } from "@/lib/queryClient";
 import { useForm } from "react-hook-form";
@@ -68,7 +67,6 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { PdfPopoutViewer } from "@/components/devis/PdfPopoutViewer";
 import { SignedPdfQuickLink } from "@/components/devis/SignedPdfQuickLink";
 import { ContractorCopyCardStatus } from "@/components/devis/ContractorCopyCardStatus";
-import { GenerateDepositCertificateButton } from "@/components/devis/GenerateDepositCertificateButton";
 import { ContractorSelect } from "@/components/ui/contractor-select";
 import { TvaDerivedHint } from "@/components/ui/tva-derived-hint";
 import {
@@ -728,7 +726,6 @@ interface DevisRowProps {
   onEditRefs: (d: Devis) => void;
   onReviewDraft: (d: Devis) => void;
   onGoToIntake: () => void;
-  onCreateCertificat?: (context: { contractorId: number; devisId: number }) => void;
   /** Task #593 — another non-void, non-superseded devis in the project sharing this devis' normalized reference. */
   sameRefPeer?: Devis | null;
 }
@@ -776,35 +773,6 @@ function AcompteBadge({ devis }: { devis: Devis }) {
         ? `Acompte ${Number(devis.acompteAmountHt).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`
         : "Acompte";
 
-  const generateCert = useMutation({
-    mutationFn: async () => {
-      const res = await apiRequest("POST", `/api/devis/${devis.id}/acompte/generate-certificat`, {});
-      return res.json();
-    },
-    onSuccess: (cert: { id?: number; certificateRef?: string }) => {
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(devis.projectId, "devis") });
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(devis.projectId, "certificats") });
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(devis.projectId, "financial-summary") });
-      const certUrl = cert.id
-        ? `/certificats?projectId=${devis.projectId}&certificatId=${cert.id}`
-        : `/certificats?projectId=${devis.projectId}`;
-      toast({
-        title: "Certificat d'acompte créé",
-        description: cert.certificateRef
-          ? `${cert.certificateRef} — brouillon, sans facture fournisseur. Le paiement sera rapproché du registre du certificat ou confirmé avec une preuve auditable.`
-          : "Certificat d'acompte créé sans facture fournisseur. Le certificat seul ne prouve pas le paiement.",
-        action: (
-          <ToastAction altText="Voir le certificat" onClick={() => { window.location.href = certUrl; }}>
-            Voir →
-          </ToastAction>
-        ),
-      });
-    },
-    onError: (err: Error) => {
-      toast({ title: "Échec", description: err.message, variant: "destructive" });
-    },
-  });
-
   const markPaid = useMutation({
     mutationFn: async () => {
       const res = await apiRequest("POST", `/api/devis/${devis.id}/acompte/mark-paid`, {});
@@ -831,7 +799,7 @@ function AcompteBadge({ devis }: { devis: Devis }) {
       <span data-testid={`text-acompte-state-${devis.id}`}>{label} · {state}</span>
       {liveAcompteCert && (
         <a
-          href={`/certificats?projectId=${devis.projectId}&certificatId=${liveAcompteCert.id}`}
+          href={`/claims/deposit:${devis.id}`}
           className="rounded bg-white/60 px-1 text-[10px] font-bold hover:bg-white"
           onClick={(e) => e.stopPropagation()}
           title={`Voir le certificat d'acompte${liveAcompteCert.certificateRef ? ` ${liveAcompteCert.certificateRef}` : ""}`}
@@ -854,12 +822,15 @@ function AcompteBadge({ devis }: { devis: Devis }) {
       )}
     </span>
     {canGenerateCert && !hasLiveAcompteCert && (
-      <GenerateDepositCertificateButton
-        devisId={devis.id}
-        quotation={[devis.devisCode, devis.devisNumber].filter(Boolean).join(" · ")}
-        deposit={label}
-        onConfirm={() => generateCert.mutateAsync()}
-      />
+      <a
+        href={`/claims/deposit:${devis.id}`}
+        className="inline-flex items-center gap-1 rounded border border-[#0B2545]/20 bg-[#0B2545]/5 px-1.5 py-0.5 text-[10px] font-semibold text-[#0B2545] hover:bg-[#0B2545]/10"
+        onClick={(e) => e.stopPropagation()}
+        title="Check and certify the deposit in its claim workspace"
+        data-testid={`link-acompte-claim-${devis.id}`}
+      >
+        Deposit to certify · Open claim →
+      </a>
     )}
     </>
   );
@@ -1079,7 +1050,7 @@ function ReadinessStrip({ d, r, onOpen }: { d: Devis; r: DevisReadiness; onOpen:
   );
 }
 
-function DevisRow({ d, projectId, contractors, lots, isArchived, expanded, openChecks, readiness, onToggle, onEditRefs, onReviewDraft, onGoToIntake, onCreateCertificat, sameRefPeer, bulkSelection, nextActions, onExpandForAction, replacementHistory }: DevisRowProps) {
+function DevisRow({ d, projectId, contractors, lots, isArchived, expanded, openChecks, readiness, onToggle, onEditRefs, onReviewDraft, onGoToIntake, sameRefPeer, bulkSelection, nextActions, onExpandForAction, replacementHistory }: DevisRowProps) {
   const { data: noteCounts } = useDocumentNoteCounts(projectId);
   const { toast } = useToast();
   const [invoiceOpen, setInvoiceOpen] = useState(false);
@@ -1426,7 +1397,6 @@ function DevisRow({ d, projectId, contractors, lots, isArchived, expanded, openC
             if (hasPdf) setPdfPopoutOpen(true);
           }}
           hasPdf={hasPdf}
-           onCreateCertificat={onCreateCertificat}
         />
       </VisitedDetail>
 
@@ -1485,7 +1455,6 @@ interface DevisTabProps {
   initialExpandedDevisId?: number | null;
   initialFocusedCheckId?: number | null;
   onGoToIntake: () => void;
-  onCreateCertificat?: (context: { contractorId: number; devisId: number }) => void;
 }
 
 export function DevisTab({
@@ -1496,7 +1465,6 @@ export function DevisTab({
   initialExpandedDevisId = null,
   initialFocusedCheckId = null,
   onGoToIntake,
-  onCreateCertificat,
 }: DevisTabProps) {
   const { toast } = useToast();
   const [expandedDevis, setExpandedDevis] = useState<number | null>(initialExpandedDevisId);
@@ -1718,7 +1686,6 @@ export function DevisTab({
       onToggle={() => setExpandedDevis(expandedDevis === d.id ? null : d.id)}
       onEditRefs={setEditRefsFor}
       onGoToIntake={onGoToIntake}
-      onCreateCertificat={onCreateCertificat}
       onReviewDraft={(dev) => setDraftReviewData({
         devisId: dev.id,
         extraction: {
@@ -5625,7 +5592,7 @@ function DevisDetailTabs({
   );
 }
 
-function DevisDetailInline({ devis, projectId, contractors, lots, isArchived = false, onOpenInvoiceUpload, onOpenAvenantDialog, onOpenPdfPopout, hasPdf, onCreateCertificat }: { devis: Devis; projectId: string; contractors: Contractor[]; lots: Lot[]; isArchived?: boolean; onOpenInvoiceUpload: () => void; onOpenAvenantDialog: () => void; onOpenPdfPopout: () => void; hasPdf: boolean; onCreateCertificat?: (context: { contractorId: number; devisId: number }) => void }) {
+function DevisDetailInline({ devis, projectId, contractors, lots, isArchived = false, onOpenInvoiceUpload, onOpenAvenantDialog, onOpenPdfPopout, hasPdf }: { devis: Devis; projectId: string; contractors: Contractor[]; lots: Lot[]; isArchived?: boolean; onOpenInvoiceUpload: () => void; onOpenAvenantDialog: () => void; onOpenPdfPopout: () => void; hasPdf: boolean}) {
   const { toast } = useToast();
   const [stageRecoveryRequest, setStageRecoveryRequest] = useState<StageRecoveryRequest | null>(null);
   const [lineItemDialogOpen, setLineItemDialogOpen] = useState(false);
@@ -6425,10 +6392,9 @@ function DevisDetailInline({ devis, projectId, contractors, lots, isArchived = f
       </WorkflowSection>
       <DevisAfterSigning devis={devis} projectId={projectId} isArchived={isArchived} financial={financial}
         progress={progress} invoiceCount={invoices?.length ?? 0} avenantCount={avenants?.length ?? 0}
-        isError={isFinancialSummaryError} isFetching={isFinancialSummaryFetching} onRetry={() => void refetchFinancialSummary()}
-        onCreateCertificat={onCreateCertificat}>
+        isError={isFinancialSummaryError} isFetching={isFinancialSummaryFetching} onRetry={() => void refetchFinancialSummary()}>
         <DevisMoneySection devis={devis} projectId={projectId} invoices={invoices} avenants={avenants} isArchived={isArchived}
-          onOpenInvoiceUpload={onOpenInvoiceUpload} onOpenAvenantDialog={onOpenAvenantDialog} onCreateCertificat={onCreateCertificat} />
+          onOpenInvoiceUpload={onOpenInvoiceUpload} onOpenAvenantDialog={onOpenAvenantDialog} />
       </DevisAfterSigning>
       </DevisWorkflow>
 

@@ -6,7 +6,6 @@ describe("Banking warning destinations", () => {
     ["client/src/pages/certificats.tsx", ["cert.contractorId", "selectedContractor.id"]],
     ["client/src/pages/project-detail.tsx", ["c.contractorId"]],
     ["client/src/components/certificats/CertificatDetailDialog.tsx", ["contractor.id"]],
-    ["client/src/components/factures/FacturesTab.tsx", ["invoices[0].contractorId"]],
   ] as const;
 
   for (const [file, ids] of cases) {

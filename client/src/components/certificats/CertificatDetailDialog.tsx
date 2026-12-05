@@ -30,6 +30,8 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, invalidateCertificatPaymentData, projectScopedKey, queryClient } from "@/lib/queryClient";
 import type { Certificat, CertificatWithTvaEvidenceReference, Contractor, CertificatPaymentSuggestion } from "@shared/schema";
 import {
+  canSendCertificat,
+  certificatDisplayStatus,
   hasCertificatDeliveryEvidence,
   isFalseSentCertificat,
   type CertificatWithDelivery,
@@ -550,7 +552,7 @@ export function CertificatDetailDialog({ cert, contractor, onClose }: { cert: Ce
           <PennylaneInvoiceDescription certId={cert.id} />
           <ArchitectInvoiceSection certId={cert.id} />
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <StatusBadge status={cert.status} />
+            <StatusBadge status={certificatDisplayStatus(cert.status)} />
             {falseSent && (
               <span
                 className="rounded-full bg-amber-100 px-2 py-0.5 text-[9px] font-bold uppercase tracking-widest text-amber-900 dark:bg-amber-950 dark:text-amber-200"
@@ -591,7 +593,7 @@ export function CertificatDetailDialog({ cert, contractor, onClose }: { cert: Ce
             </div>
           )}
 
-          {(
+          {canSendCertificat(deliveryCert) && (
             <div
               className="flex items-center justify-between gap-3 rounded-md border border-amber-300/70 bg-amber-50/70 px-3 py-2 dark:border-amber-500/30 dark:bg-amber-950/20"
               data-testid={`notice-cert-detail-awaiting-email-${cert.id}`}
@@ -606,7 +608,7 @@ export function CertificatDetailDialog({ cert, contractor, onClose }: { cert: Ce
               </div>
               <BlockedAction
                 actionLabel="Before sending this certificate"
-                requirements={certificateSendRequirements(deliveryCert).map(requirement => requirement.id === "ready" ? { ...requirement, href: `/certificats?projectId=${cert.projectId}&certificatId=${cert.id}`, linkLabel: "Go to certificate review" } : requirement)}
+                requirements={certificateSendRequirements(deliveryCert)}
                 size="sm"
                 onClick={() => sendMutation.mutate(undefined)}
                 disabled={sendMutation.isPending}

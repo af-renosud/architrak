@@ -4,15 +4,15 @@ import { Client } from "pg";
 /**
  * E2E coverage for multi-facture certificats (grouped certificat de paiement).
  *
+ * Grouped creation now lives in the claim workspace; the Factures tab no
+ * longer offers selection checkboxes or a grouped dialog.
+ *
  * Verifies:
- *   1. Eligible invoice cards show a selection checkbox; selecting two same-
- *      contractor invoices reveals the selection bar with the correct count.
- *   2. "Certificat groupé" opens the grouped read-only dialog with server-
- *      derived figures (per-facture claims + combined totals).
- *   3. Confirming creates ONE certificat; both cards show the SAME certified
- *      badge ref; DB holds exactly one certificat with two certificat_sources
- *      invoice rows.
- *   4. API: a mixed-TVA selection is refused with 409 TVA_MIXED.
+ *   1. The Factures tab has no selection checkbox or grouped-create button.
+ *   2. The grouped workspace endpoint creates ONE certificat; both cards show
+ *      the SAME certified badge ref; DB holds exactly one certificat with two
+ *      certificat_sources invoice rows.
+ *   3. API: a mixed-TVA selection is refused with 409 TVA_MIXED.
  *
  * Seeds via direct pg; cleans up in finally. Requires NODE_ENV=development,
  * ENABLE_DEV_LOGIN_FOR_E2E=true, DATABASE_URL.
@@ -36,7 +36,7 @@ async function seed(db: Client, uniq: string): Promise<Seeded> {
   const projectId = projRes.rows[0].id;
 
   const ctorRes = await db.query<{ id: number }>(
-    `INSERT INTO contractors (name) VALUES ($1) RETURNING id`,
+    `INSERT INTO contractors (name, iban) VALUES ($1, 'FR7630006000011234567890189') RETURNING id`,
     [`${SEED_PREFIX}contractor-${uniq}`],
   );
   const contractorId = ctorRes.rows[0].id;
@@ -71,7 +71,7 @@ async function seed(db: Client, uniq: string): Promise<Seeded> {
       `INSERT INTO invoices
          (devis_id, contractor_id, project_id,
           invoice_number, amount_ht, tva_amount, amount_ttc, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending')
+       VALUES ($1, $2, $3, $4, $5, $6, $7, 'approved')
        RETURNING id`,
       [devisId, contractorId, projectId, `${SEED_PREFIX}INV-${sfx}-${uniq}`, ht, tva, ttc],
     );
@@ -136,34 +136,18 @@ test.describe("Multi-facture certificats — grouped creation", () => {
       const page = await context.newPage();
       await page.goto(`/projets/${s.projectId}?tab=factures`);
 
-      // ── 1. Checkboxes visible; select the two 20% invoices ────────────────
-      const cbA = page.getByTestId(`checkbox-select-facture-${invA}`);
-      const cbB = page.getByTestId(`checkbox-select-facture-${invB}`);
-      await expect(cbA).toBeVisible({ timeout: 15_000 });
-      await cbA.check();
-      await cbB.check();
+      // ── 1. No selection or grouped creation on the Factures tab ───────────
+      await expect(page.getByTestId(`link-facture-open-claim-${invA}`)).toBeVisible({ timeout: 15_000 });
+      await expect(page.getByTestId(`checkbox-select-facture-${invA}`)).toHaveCount(0);
+      await expect(page.getByTestId("button-create-certificat-multi")).toHaveCount(0);
 
-      const bar = page.getByTestId("bar-certificat-selection");
-      await expect(bar).toBeVisible({ timeout: 5_000 });
-      await expect(page.getByTestId("text-certificat-selection-count")).toHaveText("2");
-
-      // ── 2. Grouped dialog with server-derived figures ──────────────────────
-      await page.getByTestId("button-create-certificat-multi").click();
-      const dialog = page.getByTestId("dialog-create-certificat-multi");
-      await expect(dialog).toBeVisible({ timeout: 8_000 });
-
-      await expect(page.getByTestId(`text-preview-multi-claim-${invA}`)).toBeVisible({ timeout: 8_000 });
-      await expect(page.getByTestId(`text-preview-multi-claim-${invB}`)).toBeVisible();
-      await expect(page.getByTestId("text-preview-multi-total-works")).toContainText(/\d/);
-      await expect(page.getByTestId("text-preview-multi-net-ht")).toContainText(/\d/);
-      // Combined period claim = 2000 + 3000 = 5000
-      await expect(page.getByTestId("text-preview-multi-period")).toContainText(/5[\s\u202f\u00a0.,]?000/);
-
-      // ── 3. Confirm creates ONE cert; both cards badge with the same ref ───
-      const confirmBtn = page.getByTestId("button-confirm-create-certificat-multi");
-      await expect(confirmBtn).toBeEnabled({ timeout: 5_000 });
-      await confirmBtn.click();
-      await expect(dialog).toHaveCount(0, { timeout: 10_000 });
+      // ── 2. Grouped creation through the workspace endpoint ────────────────
+      const created = await context.request.post(
+        `/api/projects/${s.projectId}/certificats/from-invoices`,
+        { data: { invoiceIds: [invA, invB] } },
+      );
+      expect(created.status()).toBe(201);
+      await page.goto(`/projets/${s.projectId}?tab=factures`);
 
       const badgeA = page.getByTestId(`badge-certified-facture-${invA}`);
       const badgeB = page.getByTestId(`badge-certified-facture-${invB}`);

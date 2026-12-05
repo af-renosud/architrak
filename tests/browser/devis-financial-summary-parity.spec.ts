@@ -80,14 +80,21 @@ test("quotation detail matches dashboard when certified includes a no-invoice op
 
     await page.getByTestId("tab-quotations").click();
     await page.getByTestId("tab-devis").click();
-    await page.getByTestId(`row-devis-toggle-${devisId}`).click();
+    await page.getByTestId(`row-devis-toggle-${devisId}`).getByText(`PAR.1.${uniq}`, { exact: true }).first().click();
     expect(normaliseMoney(await page.getByTestId(`text-devis-detail-certified-${devisId}`).innerText())).toBe("0,00€TTC");
     expect(normaliseMoney(await page.getByTestId(`text-devis-detail-remaining-${devisId}`).innerText())).toBe("2490,00€TTC");
 
+    // The "Mark Ready" button is retired. A legacy "ready" row still counts
+    // as certified, so move the row there directly and reload.
     await page.getByTestId("tab-payments").click();
     await page.getByTestId("tab-certificats").click();
-    await page.getByTestId(`button-advance-cert-tab-${certificatId}`).click();
-    await expect(page.getByTestId(`card-certificat-tab-${certificatId}`).getByText("READY", { exact: true })).toBeVisible();
+    await expect(page.getByTestId(`button-advance-cert-tab-${certificatId}`)).toHaveCount(0);
+    await db.query(`UPDATE certificats SET status = 'ready' WHERE id = $1`, [certificatId]);
+    await page.reload();
+    await page.getByTestId("tab-payments").click();
+    await page.getByTestId("tab-certificats").click();
+    // Legacy Ready rows display as Draft.
+    await expect(page.getByTestId(`card-certificat-tab-${certificatId}`).getByText("DRAFT", { exact: true })).toBeVisible();
 
     await page.getByTestId("tab-overview").click();
     await expect.poll(async () => normaliseMoney(await dashboardCertified.innerText())).toContain("1488,00€TTC");
@@ -98,7 +105,7 @@ test("quotation detail matches dashboard when certified includes a no-invoice op
 
     await page.getByTestId("tab-quotations").click();
     await page.getByTestId("tab-devis").click();
-    await page.getByTestId(`row-devis-toggle-${devisId}`).click();
+    await page.getByTestId(`row-devis-toggle-${devisId}`).getByText(`PAR.1.${uniq}`, { exact: true }).first().click();
     const detail = page.getByTestId(`card-devis-detail-financial-${devisId}`);
     await expect(detail).toBeVisible();
     await expect(detail.getByText("Certified", { exact: true })).toBeVisible();

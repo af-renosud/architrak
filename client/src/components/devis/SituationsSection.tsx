@@ -316,24 +316,6 @@ function SituationReviewPanel({ situationId, devisId, isArchived }: { situationI
     },
   });
 
-  const confirmMutation = useMutation({
-    mutationFn: async () => {
-      const res = await apiRequest("POST", `/api/situations/${situationId}/confirm`);
-      return res.json();
-    },
-    onSuccess: () => {
-      invalidate();
-      toast({ title: "Situation confirmed", description: "This situation is now the baseline for the next one." });
-    },
-    onError: (err) => {
-      toast({
-        title: "Couldn't confirm situation",
-        description: err instanceof Error ? err.message : "Please try again.",
-        variant: "destructive",
-      });
-    },
-  });
-
   if (isLoading || !review) {
     return <div className="py-4 text-center"><Loader2 size={16} className="animate-spin inline-block text-muted-foreground" /></div>;
   }
@@ -383,15 +365,13 @@ function SituationReviewPanel({ situationId, devisId, isArchived }: { situationI
                 {unresolved} line{unresolved > 1 ? "s" : ""} to resolve
               </span>
             )}
-            <Button
-              size="sm"
-              className="h-7 px-3 text-[10px] font-bold uppercase tracking-widest"
-              onClick={() => confirmMutation.mutate()}
-              disabled={isArchived || unresolved > 0 || confirmMutation.isPending}
-              data-testid={`button-confirm-situation-${situationId}`}
+            <Link
+              href={`/claims/situation:${situationId}`}
+              className="inline-flex h-7 items-center gap-1 rounded-md bg-[#0B2545] px-3 text-[10px] font-bold uppercase tracking-widest text-white hover:bg-[#0B2545]/90"
+              data-testid={`link-situation-claim-check-${situationId}`}
             >
-              {confirmMutation.isPending ? <Loader2 size={10} className="animate-spin" /> : "Confirm Situation"}
-            </Button>
+              Check claim <ArrowRight size={11} />
+            </Link>
           </div>
         )}
       </div>
@@ -473,14 +453,13 @@ export interface SituationPaymentContext {
   projectId: string;
   invoices: Invoice[];
   certifiedInvoices: DevisMoneyCoverage["invoices"];
-  onCreateCertificat?: () => void;
   onOpenInvoiceUpload: () => void;
 }
 
 /**
- * The step after a confirmed situation. The architect decides whether the
- * contractor's situation is their invoice, or links the separate invoice
- * that follows; then the certificate is created from it.
+ * Status of a confirmed situation's payment. The decision (situation is the
+ * invoice, or a separate invoice follows) and the certificate are made in the
+ * claim workspace; this step links there. Unlinking stays available here.
  */
 function SituationPaymentStep({ situation: s, allSituations, payment, isArchived }: {
   situation: Situation;
@@ -489,7 +468,6 @@ function SituationPaymentStep({ situation: s, allSituations, payment, isArchived
   isArchived: boolean;
 }) {
   const { toast } = useToast();
-  const [chosenInvoiceId, setChosenInvoiceId] = useState<string>("");
   const { devis, projectId } = payment;
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["/api/devis", devis.id, "situations"] });
@@ -513,14 +491,10 @@ function SituationPaymentStep({ situation: s, allSituations, payment, isArchived
 
   const invoice = s.invoiceId != null ? payment.invoices.find((i) => i.id === s.invoiceId) : undefined;
   const certificate = invoice ? payment.certifiedInvoices.find((c) => c.invoiceId === invoice.id) : undefined;
-  const linkedElsewhere = new Set(allSituations.filter((o) => o.id !== s.id && o.invoiceId != null).map((o) => o.invoiceId));
-  const certified = new Set(payment.certifiedInvoices.map((c) => c.invoiceId));
-  const candidates = payment.invoices.filter((i) =>
-    i.id !== devis.acompteInvoiceId && !linkedElsewhere.has(i.id) && !certified.has(i.id)
-    && i.status !== "void" && i.status !== "rejected");
   const netHt = parseFloat(s.netHt);
   const busy = action.isPending;
   const certificatsHref = `/projets/${projectId}?tab=certificats`;
+  const claimHref = `/claims/situation:${s.id}`;
   const invoiceHref = (id: number) => `/projets/${projectId}?tab=factures&invoice=${id}`;
 
   const shell = "border-t border-[#e5e8eb] bg-[#f4f7fa] px-5 py-3.5";
@@ -557,67 +531,31 @@ function SituationPaymentStep({ situation: s, allSituations, payment, isArchived
             {invoice
               ? <>Billed by invoice <Link href={invoiceHref(invoice.id)} className="font-medium underline underline-offset-2">{invoice.invoiceNumber}</Link> · <Amount value={parseFloat(invoice.amountHt)} denomination="HT" /></>
               : "Billed by an invoice on this devis"}
-            {!approved && invoice && <> · <span className="font-semibold text-amber-700">approve the invoice first</span></>}
+            {!approved && invoice && <> · <span className="font-semibold text-amber-700">check the claim first</span></>}
             {" "}· {undo}
           </p>
           {amountDiffers && <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-amber-700" data-testid={`text-situation-invoice-differs-${s.id}`}>
             <AlertTriangle size={12} />The invoice HT differs from this situation's net (<Amount value={netHt} denomination="HT" />). The certificate uses the situation's figure.
           </p>}
         </div>
-        {approved ? (
-          payment.onCreateCertificat && <button type="button" className={moneyPrimaryButton} onClick={payment.onCreateCertificat}
-            disabled={isArchived} data-testid={`button-situation-create-certificate-${s.id}`}>
-            Create certificate <ArrowRight size={14} />
-          </button>
-        ) : invoice && (
-          <Link href={invoiceHref(invoice.id)} className={moneySecondaryButton} data-testid={`link-situation-approve-invoice-${s.id}`}>
-            Review invoice <ArrowRight size={14} />
-          </Link>
-        )}
+        <Link href={claimHref} className={moneyPrimaryButton} data-testid={`link-situation-claim-${s.id}`}>
+          Open claim <ArrowRight size={14} />
+        </Link>
       </div>
     </div>;
   }
 
   return <div className={shell} data-testid={`step-situation-choose-invoice-${s.id}`}>
     <p className="text-[12px] font-semibold text-[#0B2545]">Next step: get the contractor paid</p>
-    <p className="mt-0.5 text-[11px] text-[#5d6b78]">Choose how this contractor bills this period.</p>
-    <div className="mt-2.5 grid gap-2.5 md:grid-cols-2">
-      <div className="rounded-lg border border-[#d6dce1] bg-white p-3">
-        <p className="text-[12px] font-medium">The situation is the invoice</p>
-        <p className="mt-0.5 text-[11px] text-[#5d6b78]">Use this situation as the contractor's invoice: <Amount value={netHt} denomination="HT" /> this period.</p>
-        <button type="button" className={`${moneyPrimaryButton} mt-2.5 w-full`}
-          onClick={() => action.mutate({ path: "record-as-invoice", body: {} })}
-          disabled={busy || isArchived || !(netHt > 0)} data-testid={`button-situation-record-invoice-${s.id}`}>
-          {busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}Use as invoice
-        </button>
-      </div>
-      <div className="rounded-lg border border-[#d6dce1] bg-white p-3">
-        <p className="text-[12px] font-medium">A separate invoice follows</p>
-        {candidates.length > 0 ? <>
-          <p className="mt-0.5 text-[11px] text-[#5d6b78]">Pick the contractor's invoice for this situation.</p>
-          <div className="mt-2.5 flex gap-2">
-            <select className="h-9 min-w-0 flex-1 rounded-lg border border-[#d6dce1] bg-white px-2 text-[12px]"
-              value={chosenInvoiceId} onChange={(e) => setChosenInvoiceId(e.target.value)} disabled={busy || isArchived}
-              data-testid={`select-situation-invoice-${s.id}`}>
-              <option value="">Choose an invoice…</option>
-              {candidates.map((i) => <option key={i.id} value={String(i.id)}>
-                {i.invoiceNumber} · {parseFloat(i.amountHt).toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} € HT
-              </option>)}
-            </select>
-            <button type="button" className={moneySecondaryButton} disabled={busy || isArchived || !chosenInvoiceId}
-              onClick={() => action.mutate({ path: "link-invoice", body: { invoiceId: Number(chosenInvoiceId) } })}
-              data-testid={`button-situation-link-invoice-${s.id}`}>
-              <Link2 size={14} />Link
-            </button>
-          </div>
-        </> : <>
-          <p className="mt-0.5 text-[11px] text-[#5d6b78]">When the contractor's invoice arrives, upload it here, then link it to this situation.</p>
-          <button type="button" className={`${moneySecondaryButton} mt-2.5 w-full`} onClick={payment.onOpenInvoiceUpload}
-            disabled={isArchived} data-testid={`button-situation-upload-invoice-${s.id}`}>
-            <Upload size={14} />Upload invoice
-          </button>
-        </>}
-      </div>
+    <p className="mt-0.5 text-[11px] text-[#5d6b78]">In the claim, choose whether this situation is the contractor's invoice or link the separate invoice, then certify it.</p>
+    <div className="mt-2.5 flex flex-wrap gap-2">
+      <Link href={claimHref} className={moneyPrimaryButton} data-testid={`link-situation-claim-${s.id}`}>
+        Open claim <ArrowRight size={14} />
+      </Link>
+      <button type="button" className={moneySecondaryButton} onClick={payment.onOpenInvoiceUpload}
+        disabled={isArchived} data-testid={`button-situation-upload-invoice-${s.id}`}>
+        <Upload size={14} />Upload invoice
+      </button>
     </div>
   </div>;
 }

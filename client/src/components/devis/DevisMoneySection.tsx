@@ -33,7 +33,7 @@ function CertChip({ link, prefix, testId }: { link: MoneyCoverageLink; prefix: s
  * included), situations and avenants. The project-wide Invoicing tab reads
  * the same records; each row links across.
  */
-export function DevisMoneySection({ devis, projectId, invoices, avenants, isArchived, onOpenInvoiceUpload, onOpenAvenantDialog, onCreateCertificat }: {
+export function DevisMoneySection({ devis, projectId, invoices, avenants, isArchived, onOpenInvoiceUpload, onOpenAvenantDialog }: {
   devis: Devis;
   projectId: string;
   invoices: Invoice[] | undefined;
@@ -41,7 +41,6 @@ export function DevisMoneySection({ devis, projectId, invoices, avenants, isArch
   isArchived: boolean;
   onOpenInvoiceUpload: () => void;
   onOpenAvenantDialog: () => void;
-  onCreateCertificat?: (context: { contractorId: number; devisId: number }) => void;
 }) {
   const isModeB = devis.invoicingMode === "mode_b";
   const coverageQuery = useQuery<DevisMoneyCoverage>({
@@ -155,9 +154,6 @@ export function DevisMoneySection({ devis, projectId, invoices, avenants, isArch
           projectId,
           invoices: invoices ?? [],
           certifiedInvoices: coverage?.invoices ?? [],
-          onCreateCertificat: onCreateCertificat
-            ? () => onCreateCertificat({ contractorId: devis.contractorId, devisId: devis.id })
-            : undefined,
           onOpenInvoiceUpload,
         }} />
     </div>}

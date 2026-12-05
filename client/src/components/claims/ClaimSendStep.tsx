@@ -13,6 +13,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { openPendingTab, showPdfInTab } from "@/lib/pdf-blob-tab";
 import { useInvoiceAwareCertificatSend } from "@/hooks/use-invoice-aware-certificat-send";
+import { canSendCertificatStatus } from "@/lib/certificat-delivery";
 import { ArchitectInvoiceSection } from "@/components/certificats/ArchitectInvoiceSection";
 import { CertificatPaymentsSection } from "@/components/certificats/CertificatDetailDialog";
 import type { Certificat, Lot } from "@shared/schema";
@@ -103,7 +104,10 @@ export function ClaimSendStep({ ws, onSent }: { ws: ClaimWorkspaceResponse; onSe
   });
   if (!cert) return <p className="text-[12px] text-muted-foreground">Prepare the certificate first.</p>;
 
-  const draft = cert.status === "draft";
+  // Drafts, legacy Ready rows and Sent rows without a delivered email can
+  // still be sent (same rule as the certificate dialog); delivered ones cannot.
+  const sendable = canSendCertificatStatus(cert.status, cert.delivered);
+  const falseSent = cert.status === "sent" && !cert.delivered;
   const preview = async () => {
     const tab = openPendingTab();
     setPreviewing(true);
@@ -116,12 +120,12 @@ export function ClaimSendStep({ ws, onSent }: { ws: ClaimWorkspaceResponse; onSe
     } finally { setPreviewing(false); }
   };
 
-  if (!draft) return <IssuedCertificate certId={cert.id} reference={cert.reference} status={cert.status} />;
+  if (!sendable) return <IssuedCertificate certId={cert.id} reference={cert.reference} status={cert.status} />;
 
   return (
     <div className="space-y-4" data-testid="section-claim-send">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="text-[13px] font-semibold text-[#0B2545]">Certificat {cert.reference} · draft</p>
+        <p className="text-[13px] font-semibold text-[#0B2545]" data-testid="text-claim-send-state">Certificat {cert.reference} · {falseSent ? "marked sent, not emailed" : "draft"}</p>
         <Button variant="outline" size="sm" disabled={previewing} onClick={preview} data-testid="button-claim-preview-pdf">
           {previewing ? <Loader2 size={12} className="animate-spin" /> : <Eye size={12} />} Preview PDF
         </Button>
@@ -146,7 +150,7 @@ export function ClaimSendStep({ ws, onSent }: { ws: ClaimWorkspaceResponse; onSe
           data-testid="button-claim-issue-send"
         >
           {send.isPending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-          Issue and send to the client
+          {falseSent ? "Send to the client" : "Issue and send to the client"}
         </BlockedAction>
       </div>
       <p className="text-[10px] text-muted-foreground">Issuing locks the certificate figures and PDF. Corrections afterwards need a reissue.</p>

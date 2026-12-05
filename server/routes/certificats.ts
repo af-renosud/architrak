@@ -2426,25 +2426,9 @@ router.get(
   },
 );
 
-// One-click creation. Server-authoritative end to end: the request body is
-// empty — every figure is derived here, never accepted from the client.
-router.post(
-  "/api/invoices/:id/create-certificat",
-  rejectClientCertificateReference,
-  rejectClientCertificateTva,
-  validateRequest({
-    params: idParams,
-    body: z.object({ issueDate: certificateIssueDate.optional() }).strict().optional(),
-  }),
-  async (req, res) => {
-    const invoiceId = Number(req.params.id);
-    // Identity read only — everything financial is (re-)derived under the
-    // chain lock inside the service transaction.
-    const invoiceRef = await storage.getInvoice(invoiceId);
-    if (!invoiceRef) return res.status(404).json({ code: "INVOICE_NOT_FOUND", message: "Facture introuvable." });
-    await handleCreateFromInvoices([invoiceId], res, req.body?.issueDate);
-  },
-);
+// The single-invoice create-certificat shortcut (POST on an invoice id) was
+// retired: certificates are created from the claim workspace, which uses the
+// grouped route below with one or more invoice ids.
 
 // ─── Multi-facture certificats — grouped creation from a selection ─────────
 const fromInvoicesBody = z.object({

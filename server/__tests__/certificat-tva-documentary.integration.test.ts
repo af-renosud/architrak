@@ -1006,11 +1006,11 @@ describe("documentary TVA rate through the certificat routes", () => {
       .set({ status: "approved" })
       .where(eq(invoices.id, tenPercentInvoiceId));
     const response = await fetch(
-      `${base}/api/invoices/${tenPercentInvoiceId}/create-certificat`,
+      `${base}/api/projects/${projectId}/certificats/from-invoices`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: "{}",
+        body: JSON.stringify({ invoiceIds: [tenPercentInvoiceId] }),
       },
     );
     expect(response.status).toBe(201);

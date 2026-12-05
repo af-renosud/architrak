@@ -107,10 +107,21 @@ describe("final certificate PV gate in the workspace", () => {
 describe("issued certificate in the workspace", () => {
   it("shows Paid once the certificate is paid, even before the workspace refreshes", async () => {
     certStatus = "paid";
-    wrap(<ClaimSendStep ws={ws({ certificat: { id: 9, reference: "C1", status: "sent", track: "contractor_works" } })} onSent={vi.fn()} />);
+    wrap(<ClaimSendStep ws={ws({ certificat: { id: 9, reference: "C1", status: "sent", track: "contractor_works", delivered: true } })} onSent={vi.fn()} />);
     expect(screen.getByTestId("section-claim-sent")).toHaveTextContent("issued");
     await waitFor(() => expect(screen.getByTestId("section-claim-sent")).toHaveTextContent("is paid."));
     expect(screen.getByTestId("payments-section")).toBeInTheDocument();
+  });
+
+  it("keeps Send for legacy Ready and marked-sent-but-not-emailed certificates", () => {
+    const first = wrap(<ClaimSendStep ws={ws({ certificat: { id: 9, reference: "C1", status: "ready", track: "contractor_works", delivered: false } })} onSent={vi.fn()} />);
+    expect(screen.getByTestId("text-claim-send-state")).toHaveTextContent("draft");
+    expect(screen.getByTestId("button-claim-issue-send")).toBeInTheDocument();
+    first.unmount();
+    wrap(<ClaimSendStep ws={ws({ certificat: { id: 9, reference: "C1", status: "sent", track: "contractor_works", delivered: false } })} onSent={vi.fn()} />);
+    expect(screen.getByTestId("text-claim-send-state")).toHaveTextContent("marked sent, not emailed");
+    expect(screen.getByTestId("button-claim-issue-send")).toHaveTextContent("Send to the client");
+    expect(screen.queryByTestId("section-claim-sent")).not.toBeInTheDocument();
   });
 
   it("payment writes mark the claim workspace stale", async () => {

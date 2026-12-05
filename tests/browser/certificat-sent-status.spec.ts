@@ -6,12 +6,11 @@ import { Client } from "pg";
  * (task #555 — verifying task #554 wiring).
  *
  * Verifies:
- *   1. After clicking the Send button on the project Communications tab, the
- *      /certificats page shows "SENT" badge on the cert card.
- *   2. The project Certificats tab also shows "SENT" badge.
- *   3. The devis CertificatPanel shows "Sent" badge.
- *   4. The Send button on the Communications tab disappears (cert no longer ready).
- *   5. The Send button on the devis panel disappears.
+ *   1. The project Communications tab links to the certificate (no send
+ *      button there); sending from the certificate dialog flips it to Sent.
+ *   2. The /certificats page shows the "SENT" badge on the cert card.
+ *   3. The project Certificats tab also shows "SENT" badge.
+ *   4. The devis CertificatPanel shows "Sent" and has no Send button.
  *
  * Uses E2E_FAKE_GMAIL=true (set in the dev workflow) so no real email is sent.
  *
@@ -118,14 +117,12 @@ test.describe("Certificat — status flips to Sent end-to-end (task #555)", () =
           `/api/projects/${project.id}/certificats`,
           {
             contractorId: contractor.id,
+            contextDevisId: devis.id,
             manualExceptionReason: "E2E seed: no contractor invoice for this period.",
             totalWorksHt: "5000.00",
             pvMvAdjustment: "0.00",
             previousPayments: "0.00",
             retenueGarantie: "0.00",
-            netToPayHt: "5000.00",
-            tvaAmount: "1000.00",
-            netToPayTtc: "6000.00",
             status: "ready",
           },
         );
@@ -140,17 +137,24 @@ test.describe("Certificat — status flips to Sent end-to-end (task #555)", () =
 
         const page = await context.newPage();
 
-        // ── 1. Send via the project Communications tab ──────────────────────
+        // ── 1. Communications tab links to the certificate; send from its dialog
         await page.goto(`/projets/${project.id}`);
         await page.getByTestId("tab-inbox").click();
         await page.getByTestId("tab-communications").click();
 
-        const sendBtn = page.getByTestId(`button-send-cert-${cert.id}`);
-        await expect(sendBtn).toBeVisible();
-        await sendBtn.click();
+        await expect(page.getByTestId(`button-send-cert-${cert.id}`)).toHaveCount(0);
+        const openLink = page.getByTestId(`link-unsent-cert-${cert.id}`);
+        await expect(openLink).toBeVisible();
+        await openLink.click();
 
-        // Wait for the send to complete: button should disappear (cert no longer ready).
-        await expect(sendBtn).not.toBeVisible({ timeout: 10_000 });
+        const sendBtn = page.getByTestId(`button-send-cert-detail-${cert.id}`);
+        await expect(sendBtn).toBeVisible({ timeout: 15_000 });
+        await sendBtn.click();
+        // No architect invoice is attached: confirm sending without it.
+        await page.getByTestId("send-without-architect-invoice").click();
+        // Wait for the send to complete: the dialog switches to the delivered notice.
+        await expect(sendBtn).not.toBeVisible({ timeout: 15_000 });
+        await page.keyboard.press("Escape");
 
         // ── 2. /certificats page — badge shows SENT ─────────────────────────
         await page.goto("/certificats");
@@ -199,7 +203,11 @@ test.describe("Certificat — status flips to Sent end-to-end (task #555)", () =
         // ── 4. Devis CertificatPanel — badge shows Sent ─────────────────────
         await page.getByTestId("tab-quotations").click();
         await page.getByTestId("tab-devis").click();
-        await page.getByTestId(`row-devis-toggle-${devis.id}`).click();
+        await page.getByTestId(`row-devis-toggle-${devis.id}`)
+        // Click the devis code: the row centre holds the client-budget control.
+        .getByText(`CS-DEV-${uniq}`, { exact: true })
+        .first()
+        .click();
 
         const panel = page.getByTestId(`panel-certificat-${devis.id}`);
         await expect(panel).toBeVisible();

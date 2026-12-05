@@ -10,8 +10,8 @@ import { Client } from "pg";
  *   2. Dashboard shows the amber awaiting-email card for a legacy false-sent
  *      certificat and identifies it as not emailed.
  *   3. Clicking the card opens the dialog listing the certificat with
- *      project name, ref, contractor and a per-row Send button.
- *   4. The project and devis surfaces both offer the recovery Send action.
+ *      project name, ref, contractor and a per-row Open link (no send here).
+ *   4. Recovery send lives in the certificate detail dialog; the devis panel links to it.
  *
  * The actual send action reuses the long-standing send endpoint (already
  * covered elsewhere) and requires the PDF seal pipeline, so it is not
@@ -102,26 +102,24 @@ test.describe("Unsent certificats — dashboard alert + devis panel (task #539)"
         invoicingMode: "mode_b",
         lotId: lot.id,
       });
+      // Signed-off devis so the panel's stage gate passes.
+      await db.query(
+        `UPDATE devis SET sign_off_stage = 'client_signed_off' WHERE id = $1`,
+        [devis.id],
+      );
       const cert = await postOk<{ id: number; certificateRef: string }>(
         api,
         `/api/projects/${project.id}/certificats`,
         {
           contractorId: contractor.id,
+          contextDevisId: devis.id,
           manualExceptionReason: "E2E seed: no contractor invoice for this period.",
           totalWorksHt: "1000.00",
           pvMvAdjustment: "0.00",
           previousPayments: "0.00",
           retenueGarantie: "0.00",
-          netToPayHt: "1000.00",
-          tvaAmount: "200.00",
-          netToPayTtc: "1200.00",
           status: "ready",
         },
-      );
-      // Signed-off devis so the panel's stage gate passes.
-      await db.query(
-        `UPDATE devis SET sign_off_stage = 'client_signed_off' WHERE id = $1`,
-        [devis.id],
       );
       s = { projectId: project.id, contractorId: contractor.id, devisId: devis.id, certId: cert.id, lotId: lot.id };
 
@@ -149,7 +147,11 @@ test.describe("Unsent certificats — dashboard alert + devis panel (task #539)"
       await expect(page.getByTestId(`label-false-sent-certificat-${cert.id}`)).toHaveText(
         "Marked sent · not emailed",
       );
-      await expect(page.getByTestId(`button-send-unsent-certificat-${cert.id}`)).toBeVisible();
+      await expect(page.getByTestId(`link-open-unsent-certificat-${cert.id}`)).toHaveAttribute(
+        "href",
+        `/certificats?projectId=${project.id}&certificatId=${cert.id}`,
+      );
+      await expect(page.getByTestId(`button-send-unsent-certificat-${cert.id}`)).toHaveCount(0);
       await page.keyboard.press("Escape");
 
       // ── 3. Project certificat tab + detail recovery ─────────────────────
@@ -158,7 +160,7 @@ test.describe("Unsent certificats — dashboard alert + devis panel (task #539)"
       await page.getByTestId("tab-certificats").click();
       const certCard = page.getByTestId(`card-certificat-tab-${cert.id}`);
       await expect(certCard.getByTestId(`badge-cert-not-emailed-tab-${cert.id}`)).toBeVisible();
-      await expect(certCard.getByTestId(`button-send-cert-tab-${cert.id}`)).toBeVisible();
+      await expect(certCard.getByTestId(`button-send-cert-tab-${cert.id}`)).toHaveCount(0);
       await certCard.getByTestId(`button-view-cert-tab-${cert.id}`).click();
       await expect(page.getByTestId(`notice-cert-detail-awaiting-email-${cert.id}`)).toContainText(
         "marked Sent",
@@ -169,11 +171,16 @@ test.describe("Unsent certificats — dashboard alert + devis panel (task #539)"
       // ── 4. Devis certificat section ─────────────────────────────────────
       await page.getByTestId("tab-quotations").click();
       await page.getByTestId("tab-devis").click();
-      await page.getByTestId(`row-devis-toggle-${devis.id}`).click();
+      await page.getByTestId(`row-devis-toggle-${devis.id}`)
+        // Click the devis code: the row centre holds the client-budget control.
+        .getByText(`UC-DEV-${uniq}`, { exact: true })
+        .first()
+        .click();
       await expect(page.getByTestId(`panel-certificat-${devis.id}`)).toBeVisible();
       await expect(page.getByTestId(`row-devis-certificat-${cert.id}`)).toBeVisible();
       await expect(page.getByTestId(`badge-devis-cert-not-emailed-${cert.id}`)).toBeVisible();
-      await expect(page.getByTestId(`button-devis-send-cert-${cert.id}`)).toBeVisible();
+      await expect(page.getByTestId(`link-devis-cert-open-${cert.id}`)).toBeVisible();
+      await expect(page.getByTestId(`button-devis-send-cert-${cert.id}`)).toHaveCount(0);
     } finally {
       await cleanup(db, s);
       await db.end();

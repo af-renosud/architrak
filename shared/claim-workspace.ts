@@ -107,7 +107,11 @@ export interface ClaimWorkspaceResponse {
   fee: { ratePercent: string; baseHt: string; amountHt: string } | null;
   openQuestions: number;
   /** Live certificate already holding this claim, if any. */
-  certificat: { id: number; reference: string | null; status: string; track: string } | null;
+  /**
+   * `delivered` is true once a certificat_sent email with recipient and date
+   * exists; the status alone never proves the client received it.
+   */
+  certificat: { id: number; reference: string | null; status: string; track: string; delivered: boolean } | null;
   /**
    * Same rule the certificate send applies to contractor-works certificates
    * (empty for supplier certificates and before a certificate exists): every live Devis of this contractor on the project needs a lot and an

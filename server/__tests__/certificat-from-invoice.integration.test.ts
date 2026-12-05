@@ -400,9 +400,7 @@ describe("Task #496 — one-click certificat from invoice", () => {
       expect(manualResponse.body.code).toBe("ELIGIBLE_INVOICE_SOURCES_REQUIRED");
       expect(manualResponse.body.invoiceIds).toEqual([progress.id]);
 
-      const createResponse = await post(
-        `/api/invoices/${progress.id}/create-certificat`,
-      );
+      const createResponse = await post(`/api/projects/${projectId}/certificats/from-invoices`, { invoiceIds: [progress.id] });
       expect(createResponse.status).toBe(201);
       const sourceRows = await db
         .select()
@@ -579,8 +577,8 @@ describe("Task #496 — one-click certificat from invoice", () => {
     const inv = await insertInvoice(devisAId, "A-1", "4000.00", "4800.00");
 
     const forged = await post(
-      `/api/invoices/${inv.id}/create-certificat`,
-      { certificateRef: "C999999" },
+      `/api/projects/${projectId}/certificats/from-invoices`,
+      { invoiceIds: [inv.id], certificateRef: "C999999" },
     );
     expect(forged.status).toBe(400);
     expect(forged.body.code).toBe("CERTIFICATE_REFERENCE_SERVER_MANAGED");
@@ -594,7 +592,7 @@ describe("Task #496 — one-click certificat from invoice", () => {
     expect(preview.body.deductions.retenueGarantie).toBe("200.00");
     expect(preview.body.deductions.netToPayHt).toBe("3800.00");
 
-    const created = await post(`/api/invoices/${inv.id}/create-certificat`);
+    const created = await post(`/api/projects/${projectId}/certificats/from-invoices`, { invoiceIds: [inv.id] });
     expect(created.status).toBe(201);
     expect(created.body.totalWorksHt).toBe("4000.00");
     expect(created.body.netToPayHt).toBe("3800.00");
@@ -606,7 +604,7 @@ describe("Task #496 — one-click certificat from invoice", () => {
     expect(links.body.some((l: { invoiceId: number; certificatId: number }) => l.invoiceId === inv.id && l.certificatId === created.body.id)).toBe(true);
 
     // Second attempt refused, preview included.
-    const again = await post(`/api/invoices/${inv.id}/create-certificat`);
+    const again = await post(`/api/projects/${projectId}/certificats/from-invoices`, { invoiceIds: [inv.id] });
     expect(again.status).toBe(409);
     expect(again.body.code).toBe("INVOICE_ALREADY_CERTIFIED");
     const previewAgain = await get(`/api/invoices/${inv.id}/certificat-preview`);
@@ -623,7 +621,7 @@ describe("Task #496 — one-click certificat from invoice", () => {
     expect(preview.body.derivation.previousPayments).toBe("3800.00");
     // retenue cumul 300 → period 100; net = 6000 − 300 − 3800 + prior retenue... net HT = 6000 − 300 − 3800 = 1900
     expect(preview.body.deductions.netToPayHt).toBe("1900.00");
-    const created = await post(`/api/invoices/${inv.id}/create-certificat`);
+    const created = await post(`/api/projects/${projectId}/certificats/from-invoices`, { invoiceIds: [inv.id] });
     expect(created.status).toBe(201);
     expect(created.body.previousPayments).toBe("3800.00");
   });
@@ -650,7 +648,7 @@ describe("Task #496 — one-click certificat from invoice", () => {
     // Prior chain now: cumulative 6000, prior net 3800 + 1900 = 5700.
     expect(preview.body.derivation.totalWorksHt).toBe("9000.00");
     expect(preview.body.derivation.previousPayments).toBe("5700.00");
-    const created = await post(`/api/invoices/${inv.id}/create-certificat`);
+    const created = await post(`/api/projects/${projectId}/certificats/from-invoices`, { invoiceIds: [inv.id] });
     expect(created.status).toBe(201);
     expect(created.body.totalWorksHt).toBe("9000.00");
   });
@@ -684,7 +682,7 @@ describe("Task #496 — one-click certificat from invoice", () => {
   it("refuses the facture d'acompte and invoices on void devis", async () => {
     const acompteInv = await insertInvoice(devisAId, "A-ACOMPTE", "3000.00", "3600.00");
     await db.update(devis).set({ acompteInvoiceId: acompteInv.id }).where(eq(devis.id, devisAId));
-    const r1 = await post(`/api/invoices/${acompteInv.id}/create-certificat`);
+    const r1 = await post(`/api/projects/${projectId}/certificats/from-invoices`, { invoiceIds: [acompteInv.id] });
     expect(r1.status).toBe(409);
     expect(r1.body.code).toBe("INVOICE_IS_ACOMPTE");
     await db.update(devis).set({ acompteInvoiceId: null }).where(eq(devis.id, devisAId));
@@ -698,7 +696,7 @@ describe("Task #496 — one-click certificat from invoice", () => {
       })
       .returning();
     const voidInv = await insertInvoice(voidDevis.id, "V-1", "1000.00", "1200.00");
-    const r2 = await post(`/api/invoices/${voidInv.id}/create-certificat`);
+    const r2 = await post(`/api/projects/${projectId}/certificats/from-invoices`, { invoiceIds: [voidInv.id] });
     expect(r2.status).toBe(409);
     expect(r2.body.code).toBe("DEVIS_VOID");
     await db.delete(invoices).where(eq(invoices.id, voidInv.id));
@@ -709,8 +707,8 @@ describe("Task #496 — one-click certificat from invoice", () => {
     const invX = await insertInvoice(devisAId, "A-RACE-1", "300.00", "360.00");
     const invY = await insertInvoice(devisBId, "B-RACE-2", "700.00", "840.00");
     const [r1, r2] = await Promise.all([
-      post(`/api/invoices/${invX.id}/create-certificat`),
-      post(`/api/invoices/${invY.id}/create-certificat`),
+      post(`/api/projects/${projectId}/certificats/from-invoices`, { invoiceIds: [invX.id] }),
+      post(`/api/projects/${projectId}/certificats/from-invoices`, { invoiceIds: [invY.id] }),
     ]);
     expect(r1.status).toBe(201);
     expect(r2.status).toBe(201);
@@ -735,8 +733,8 @@ describe("Task #496 — one-click certificat from invoice", () => {
   it("a concurrent double-click creates exactly one certificat", async () => {
     const inv = await insertInvoice(devisBId, "B-RACE", "500.00", "600.00");
     const [r1, r2] = await Promise.all([
-      post(`/api/invoices/${inv.id}/create-certificat`),
-      post(`/api/invoices/${inv.id}/create-certificat`),
+      post(`/api/projects/${projectId}/certificats/from-invoices`, { invoiceIds: [inv.id] }),
+      post(`/api/projects/${projectId}/certificats/from-invoices`, { invoiceIds: [inv.id] }),
     ]);
     const statuses = [r1.status, r2.status].sort();
     expect(statuses).toEqual([201, 409]);

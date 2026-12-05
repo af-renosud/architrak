@@ -76,7 +76,7 @@ afterAll(async () => {
 });
 
 describe("getUnsentReadyCertificats (real DB)", () => {
-  it("applies the ready-and-never-queued/sent definition", async () => {
+  it("applies the draft/ready-and-never-queued/sent definition", async () => {
     const readyBare = await makeCert("ready");
     const readyQueued = await makeCert("ready");
     await makeComm(readyQueued, "certificat_sent", "queued");
@@ -87,6 +87,8 @@ describe("getUnsentReadyCertificats (real DB)", () => {
     const readyNoticeOnly = await makeCert("ready");
     await makeComm(readyNoticeOnly, "certificat_contractor_notice", "sent");
     const draft = await makeCert("draft");
+    const draftQueued = await makeCert("draft");
+    await makeComm(draftQueued, "certificat_sent", "queued");
     const falseSent = await makeCert("sent");
     const deliveredSent = await makeCert("sent");
     await makeComm(deliveredSent, "certificat_sent", "sent");
@@ -101,7 +103,10 @@ describe("getUnsentReadyCertificats (real DB)", () => {
     expect(ids.has(readyNoticeOnly)).toBe(true);
     expect(ids.has(readyQueued)).toBe(false);
     expect(ids.has(readySent)).toBe(false);
-    expect(ids.has(draft)).toBe(false);
+    // The Ready step is retired: an unsent draft is awaiting dispatch too,
+    // but one already queued stays with its single dispatch writer.
+    expect(ids.has(draft)).toBe(true);
+    expect(ids.has(draftQueued)).toBe(false);
     expect(ids.has(falseSent)).toBe(true);
     expect(ids.has(deliveredSent)).toBe(false);
     expect(ids.has(paid)).toBe(false);

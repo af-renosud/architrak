@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { FileCheck2, FileClock, FileWarning, PenLine } from "lucide-react";
+import { Link } from "wouter";
+import { FileCheck2, FileWarning, PenLine } from "lucide-react";
 import type { Contractor, Devis, Invoice } from "@shared/schema";
-import { Amount } from "@/components/ui/amount";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -12,14 +12,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { GenerateDepositCertificateButton } from "@/components/devis/GenerateDepositCertificateButton";
 import { unappliedExtractedDeposit } from "@shared/deposit-terms";
 
 /**
- * Task #874 — certificate creation starts from where the figures come from:
- * the pending deposit, then approved contractor invoices. Manual entry is a
- * secondary, reasoned exception, only offered when no approved invoice is
- * waiting to be certified (the server enforces the same rule).
+ * "New certificate" on the Certificats page. Deposits and invoices are
+ * certified in their claim workspace, so this dialog links there. Manual
+ * entry is a secondary, reasoned exception, only offered when no approved
+ * invoice is waiting to be certified (the server enforces the same rule).
  */
 
 export const MANUAL_EXCEPTION_REASON_MIN = 10;
@@ -43,8 +42,6 @@ export interface CertificateCreationOptions {
   isSupplier: boolean;
   /** Manual exception allowed: not a supplier and no eligible invoice. */
   manualAllowed: boolean;
-  /** True when the invoice dialog can open directly, with nothing to choose. */
-  goStraightToInvoices: boolean;
 }
 
 /**
@@ -144,7 +141,6 @@ export function resolveCertificateCreationOptions(input: {
     awaitingReview,
     isSupplier,
     manualAllowed: !isSupplier && eligibleInvoices.length === 0,
-    goStraightToInvoices: eligibleInvoices.length > 0 && deposit == null && depositNotSetUp == null,
   };
 }
 
@@ -154,9 +150,6 @@ export function CertificateCreationRouter({
   devis,
   contractorName,
   options,
-  onCertifyInvoices,
-  onGenerateDeposit,
-  onReviewInvoices,
   onManualException,
 }: {
   open: boolean;
@@ -164,9 +157,6 @@ export function CertificateCreationRouter({
   devis: Devis;
   contractorName: string;
   options: CertificateCreationOptions;
-  onCertifyInvoices: () => void;
-  onGenerateDeposit: () => Promise<unknown>;
-  onReviewInvoices: () => void;
   onManualException: (reason: string) => void;
 }) {
   const [askingReason, setAskingReason] = useState(false);
@@ -182,6 +172,15 @@ export function CertificateCreationRouter({
     }
     onOpenChange(next);
   };
+  // Deposit and invoice certificates are checked, certified and sent in the
+  // claim workspace; this dialog only points there. Manual entry stays here.
+  const claims = [
+    ...(deposit ? [{ key: `deposit:${devis.id}`, label: deposit.label }] : []),
+    ...[...eligibleInvoices, ...awaitingReview].map((invoice) => ({
+      key: `invoice:${invoice.id}`,
+      label: `Facture ${invoice.invoiceNumber}${invoice.status === "approved" ? "" : " · to check"}`,
+    })),
+  ];
 
   return (
     <Dialog open={open} onOpenChange={close}>
@@ -191,36 +190,28 @@ export function CertificateCreationRouter({
             New certificate
           </DialogTitle>
           <DialogDescription>
-            {quotation} · {contractorName}. Certificates are built from the deposit or from
-            approved contractor invoices.
+            {quotation} · {contractorName}. Deposits and invoices are certified from their
+            claim: check it, check the certificate, then issue and send.
           </DialogDescription>
         </DialogHeader>
 
         {!askingReason ? (
           <div className="space-y-3">
-            {deposit && (
-              <div
-                className="flex items-center justify-between gap-3 rounded-lg border border-[#0B2545]/20 bg-[#0B2545]/5 px-3 py-3"
-                data-testid="router-option-deposit"
-              >
-                <div className="min-w-0">
-                  <p className="text-[12px] font-semibold">Deposit certificate</p>
-                  <p className="text-[11px] text-muted-foreground">
-                    {deposit.invoiceNumber
-                      ? `${deposit.label} has no certificate yet. The certificate uses the invoice figures.`
-                      : `${deposit.label} is due and has no certificate yet. No invoice is needed.`}
-                  </p>
-                </div>
-                <GenerateDepositCertificateButton
-                  devisId={devis.id}
-                  quotation={quotation}
-                  deposit={deposit.label}
-                  triggerLabel="Create deposit certificate"
-                  onConfirm={async () => {
-                    await onGenerateDeposit();
-                    close(false);
-                  }}
-                />
+            {claims.length > 0 && (
+              <div className="space-y-2 rounded-lg border border-[#0B2545]/20 bg-[#0B2545]/5 px-3 py-3" data-testid="router-claims">
+                <p className="text-[12px] font-semibold">Open the claim to certify</p>
+                {claims.map((claim) => (
+                  <Link
+                    key={claim.key}
+                    href={`/claims/${claim.key}`}
+                    onClick={() => close(false)}
+                    className="flex items-center justify-between gap-2 rounded-md border bg-background px-3 py-2 text-[12px] hover:bg-accent"
+                    data-testid={`link-router-claim-${claim.key}`}
+                  >
+                    <span className="truncate">{claim.label}</span>
+                    <FileCheck2 size={12} className="shrink-0" />
+                  </Link>
+                ))}
               </div>
             )}
 
@@ -244,67 +235,7 @@ export function CertificateCreationRouter({
               </div>
             )}
 
-            {eligibleInvoices.length > 0 && (
-              <div
-                className="flex items-center justify-between gap-3 rounded-lg border border-[#0B2545]/20 px-3 py-3"
-                data-testid="router-option-invoices"
-              >
-                <div className="min-w-0">
-                  <p className="text-[12px] font-semibold">
-                    {eligibleInvoices.length === 1
-                      ? "1 approved invoice to certify"
-                      : `${eligibleInvoices.length} approved invoices to certify`}
-                  </p>
-                  <p className="text-[11px] text-muted-foreground">
-                    <Amount
-                      value={eligibleInvoices.reduce((sum, inv) => sum + Number(inv.amountHt), 0)}
-                      denomination="HT"
-                    />{" "}
-                    · figures come from the invoices.
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  onClick={onCertifyInvoices}
-                  data-testid="button-router-certify-invoices"
-                >
-                  <FileCheck2 size={12} />
-                  <span className="text-[9px] font-bold uppercase tracking-widest">
-                    Certify invoices
-                  </span>
-                </Button>
-              </div>
-            )}
-
-            {awaitingReview.length > 0 && (
-              <div
-                className="flex items-center justify-between gap-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-3 dark:bg-amber-950/30"
-                data-testid="router-option-awaiting-review"
-              >
-                <div className="flex min-w-0 items-start gap-2">
-                  <FileClock size={14} className="mt-0.5 shrink-0 text-amber-700" />
-                  <p className="text-[11px] text-amber-900 dark:text-amber-200">
-                    {awaitingReview.length === 1
-                      ? "1 invoice is waiting for review."
-                      : `${awaitingReview.length} invoices are waiting for review.`}{" "}
-                    Approve {awaitingReview.length === 1 ? "it" : "them"} to certify from the
-                    invoice figures.
-                  </p>
-                </div>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={onReviewInvoices}
-                  data-testid="button-router-review-invoices"
-                >
-                  <span className="text-[9px] font-bold uppercase tracking-widest">
-                    Review invoices
-                  </span>
-                </Button>
-              </div>
-            )}
-
-            {eligibleInvoices.length === 0 && (
+            {claims.length === 0 && (
               <div
                 className="flex items-start gap-2 rounded-lg border border-dashed px-3 py-3"
                 data-testid="router-no-invoice"
@@ -312,8 +243,8 @@ export function CertificateCreationRouter({
                 <FileWarning size={14} className="mt-0.5 shrink-0 text-muted-foreground" />
                 <p className="text-[11px] text-muted-foreground">
                   {isSupplier
-                    ? "No approved supplier invoice yet. A supplier direct payment can only be certified from an approved invoice."
-                    : "No approved invoice yet for this quotation. Contractor invoices arrive by email or upload and appear in the Factures tab once received."}
+                    ? "No supplier invoice yet. A supplier direct payment can only be certified from an invoice."
+                    : "No deposit or invoice to certify yet on this quotation. Contractor invoices arrive by email or upload and appear in To certify once received."}
                 </p>
               </div>
             )}

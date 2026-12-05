@@ -10,16 +10,16 @@ import { CertificatPanel } from "./CertificatPanel";
 import { DevisClosurePanel } from "./DevisClosurePanel";
 import { WorkflowSection } from "./DevisWorkflow";
 
-export function DevisAfterSigning({ devis, projectId, isArchived, financial, progress, invoiceCount, avenantCount, isError, isFetching, onRetry, onCreateCertificat, children }: {
+export function DevisAfterSigning({ devis, projectId, isArchived, financial, progress, invoiceCount, avenantCount, isError, isFetching, onRetry, children }: {
   devis: Devis; projectId: string; isArchived: boolean; financial?: DevisFinancialSummary;
   progress: number; invoiceCount: number; avenantCount: number; isError: boolean; isFetching: boolean;
-  onRetry: () => void; onCreateCertificat?: (context: { contractorId: number; devisId: number }) => void;
+  onRetry: () => void;
   children?: ReactNode;
 }) {
   return <WorkflowSection group="after" summary={`${invoiceCount} invoice${invoiceCount === 1 ? "" : "s"} · ${avenantCount} avenant${avenantCount === 1 ? "" : "s"} · ${financial ? commitmentLabel(financial) : "Commitment evidence loading"}`}>
     <DevisClosurePanel devis={devis} projectId={projectId} isArchived={isArchived} />
     {children}
-    {devis.status !== "void" && <CertificatPanel devisId={devis.id} projectId={projectId} isArchived={isArchived} onCreateManual={onCreateCertificat} />}
+    {devis.status !== "void" && <CertificatPanel devisId={devis.id} projectId={projectId} />}
     {financial ? <div className="space-y-2" data-testid={`card-devis-detail-financial-${devis.id}`}>
       <p className="text-[11px] text-muted-foreground" data-testid={`text-devis-detail-commitment-${devis.id}`}>{commitmentLabel(financial)}</p>
       <div className="grid grid-cols-1 md:grid-cols-4 gap-3">

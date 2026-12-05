@@ -1,15 +1,13 @@
 import { useState, useMemo, useEffect, useRef } from "react";
-import { BlockedAction, focusActionTarget } from "@/components/ui/blocked-action";
-import { certificateSendRequirements } from "@/components/certificats/certificate-action-requirements";
+import { BlockedAction } from "@/components/ui/blocked-action";
 import { ArchitectInvoiceBadge } from "@/components/certificats/ArchitectInvoiceSection";
-import { useInvoiceAwareCertificatSend } from "@/hooks/use-invoice-aware-certificat-send";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { SectionHeader } from "@/components/ui/section-header";
 import { LuxuryCard } from "@/components/ui/luxury-card";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { TechnicalLabel } from "@/components/ui/technical-label";
 import { CertificateRefBadge } from "@/components/ui/certificate-ref-badge";
-import { FileCheck, Plus, Eye, ChevronRight, ExternalLink, RefreshCw, Download, AlertTriangle, Send, Loader2 } from "lucide-react";
+import { FileCheck, Plus, Eye, ChevronRight, ExternalLink, RefreshCw, Download, AlertTriangle, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -28,6 +26,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import type { Project, Contractor, Certificat, CertificatPayment, Invoice, Marche, Devis } from "@shared/schema";
 import {
+  certificatDisplayStatus,
   hasCertificatDeliveryEvidence,
   isFalseSentCertificat,
   type CertificatWithDelivery,
@@ -50,7 +49,6 @@ import {
 } from "@/lib/manual-certificat-preview";
 
 import { Amount } from "@/components/ui/amount";
-import { CreateMultiCertificatDialog } from "@/components/factures/FacturesTab";
 import {
   CertificateCreationRouter,
   resolveCertificateCreationOptions,
@@ -116,11 +114,6 @@ export default function Certificats() {
     devis: Devis;
     contractor: Contractor;
     options: CertificateCreationOptions;
-  } | null>(null);
-  const [sourceContext, setSourceContext] = useState<{
-    devis: Devis;
-    contractor: Contractor;
-    invoices: Invoice[];
   } | null>(null);
   const { toast } = useToast();
 
@@ -371,20 +364,6 @@ export default function Certificats() {
     },
   });
 
-  const sendMutation = useInvoiceAwareCertificatSend<unknown, CertificatWithSentInfo>({
-    target: (cert) => ({ projectId: cert.projectId, certId: cert.id }),
-    onSuccess: (_communication, cert) => {
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(cert.projectId, "certificats") });
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(cert.projectId, "communications") });
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(cert.projectId, "financial-summary") });
-      queryClient.invalidateQueries({ queryKey: ["/api/certificats/unsent"] });
-      toast({ title: "Certificat sent", description: cert.certificateRef });
-    },
-    onError: (error: Error) => {
-      toast({ title: "Send failed", description: error.message, variant: "destructive" });
-    },
-  });
-
   // Task #457 — one-click reissue of a sealed certificat. The server clones
   // it into a new draft (next ref, financials pre-filled) and marks the
   // original superseded; both remain visible and downloadable.
@@ -481,10 +460,6 @@ export default function Certificats() {
           certificats: (certResult.data as CertificatWithSentInfo[] | undefined) ?? [],
         });
         setPickerOpen(false);
-        if (options.goStraightToInvoices) {
-          setSourceContext({ devis, contractor, invoices: options.eligibleInvoices });
-          return;
-        }
         setRouterContext({ devis, contractor, options });
       } catch (error) {
         toast({
@@ -542,12 +517,13 @@ export default function Certificats() {
   };
 
   const getNextStatus = (current: string): string | null => {
-    const flow: Record<string, string> = { draft: "ready", sent: "paid" };
+    // No "Ready" step: drafts are issued and sent from the claim workspace.
+    const flow: Record<string, string> = { sent: "paid" };
     return flow[current] ?? null;
   };
 
   const getNextStatusLabel = (current: string): string | null => {
-    const labels: Record<string, string> = { draft: "Mark Ready", sent: "Mark Paid" };
+    const labels: Record<string, string> = { sent: "Mark Paid" };
     return labels[current] ?? null;
   };
 
@@ -555,7 +531,6 @@ export default function Certificats() {
 
   return (
     <AppLayout>
-      {sendMutation.confirmationDialog}
       <div className="space-y-8">
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <h1 className="text-[22px] font-light uppercase tracking-tight text-foreground" data-testid="text-page-title">
@@ -693,7 +668,7 @@ export default function Certificats() {
                           Partiel <Amount value={paidToDate} denomination="TTC" />
                         </span>
                       )}
-                      <StatusBadge status={cert.status} />
+                      <StatusBadge status={certificatDisplayStatus(cert.status)} />
                       {falseSent && (
                         <span
                           className="text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
@@ -764,23 +739,6 @@ export default function Certificats() {
                           <span className="text-[8px] font-bold uppercase tracking-widest">Reissue</span>
                         </Button>
                       )}
-                      {(
-                        <BlockedAction
-                          actionLabel="Before sending this certificate"
-                          requirements={certificateSendRequirements(cert, () => focusActionTarget(`[data-testid="button-advance-cert-${cert.id}"]`))}
-                          variant="outline"
-                          onClick={() => sendMutation.mutate(cert)}
-                          disabled={sendMutation.isPending}
-                          data-testid={`button-send-cert-${cert.id}`}
-                        >
-                          {sendMutation.isPending ? (
-                            <Loader2 size={12} className="animate-spin" />
-                          ) : (
-                            <Send size={12} />
-                          )}
-                          <span className="text-[8px] font-bold uppercase tracking-widest">Send to client</span>
-                        </BlockedAction>
-                      )}
                       {nextStatus && nextLabel && (
                         sealedPaidFlip ? (
                           <Button
@@ -794,8 +752,8 @@ export default function Certificats() {
                           </Button>
                         ) : (
                           <BlockedAction
-                            actionLabel="Before marking this certificate Ready"
-                            requirements={nextStatus === "ready" && missingIban ? [{ id: "banking", message: "No IBAN is available in the ArchiTrak record. Save banking details in ArchiDoc and allow synchronisation before issuing this certificate.", href: `/entreprises/${cert.contractorId}#banking`, linkLabel: "View banking details" }] : []}
+                            actionLabel="Before changing this certificate's status"
+                            requirements={[]}
                             variant="outline"
                             onClick={() => updateStatusMutation.mutate({ id: cert.id, status: nextStatus })}
                             disabled={updateStatusMutation.isPending}
@@ -830,7 +788,8 @@ export default function Certificats() {
 
         {viewingCert && (
           <CertificatDetailDialog
-            cert={viewingCert}
+            // Follow the live list so a send from the dialog shows its new state.
+            cert={allCertificats?.find((c) => c.id === viewingCert.id) ?? viewingCert}
             contractor={contractors?.find((c) => c.id === viewingCert.contractorId)}
             onClose={() => setViewingCert(null)}
           />
@@ -1304,33 +1263,6 @@ export default function Certificats() {
             devis={routerContext.devis}
             contractorName={routerContext.contractor.name}
             options={routerContext.options}
-            onCertifyInvoices={() => {
-              const { devis, contractor, options } = routerContext;
-              setRouterContext(null);
-              setSourceContext({ devis, contractor, invoices: options.eligibleInvoices });
-            }}
-            onGenerateDeposit={async () => {
-              const res = await apiRequest(
-                "POST",
-                `/api/devis/${routerContext.devis.id}/acompte/generate-certificat`,
-                {},
-              );
-              const cert: { certificateRef?: string } = await res.json();
-              for (const segment of ["devis", "certificats", "financial-summary"]) {
-                queryClient.invalidateQueries({
-                  queryKey: projectScopedKey(selectedProjectId, segment),
-                });
-              }
-              toast({
-                title: "Deposit certificate created",
-                description: cert.certificateRef
-                  ? `${cert.certificateRef} — draft created. Review it, then issue and send it.`
-                  : "Draft created. Review it, then issue and send it.",
-              });
-            }}
-            onReviewInvoices={() => {
-              window.location.href = `/projets/${selectedProjectId}?tab=factures`;
-            }}
             onManualException={(reason) => {
               const { devis } = routerContext;
               setRouterContext(null);
@@ -1339,31 +1271,6 @@ export default function Certificats() {
           />
         )}
 
-        {sourceContext && (
-          <CreateMultiCertificatDialog
-            invoices={sourceContext.invoices}
-            contractorName={sourceContext.contractor.name}
-            contractorIban={sourceContext.contractor.iban}
-            projectId={selectedProjectId}
-            context={{
-              projectLabel: selectedProject?.name ?? `Projet #${selectedProjectId}`,
-              devisLabel: sourceContext.devis.devisCode || `Devis #${sourceContext.devis.id}`,
-            }}
-            onClose={() => setSourceContext(null)}
-            onCreated={() => {
-              for (const segment of [
-                "certificats",
-                "financial-summary",
-                "invoices",
-                "certificat-invoice-links",
-              ]) {
-                queryClient.invalidateQueries({
-                  queryKey: projectScopedKey(selectedProjectId, segment),
-                });
-              }
-            }}
-          />
-        )}
       </div>
     </AppLayout>
   );

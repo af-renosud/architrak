@@ -382,10 +382,7 @@ describe("supplier direct-payment certificate core", () => {
       retenueReleased: false,
     });
 
-    const created = await request(
-      "POST",
-      `/api/invoices/${invoice.id}/create-certificat`,
-    );
+    const created = await request("POST", `/api/projects/${projectId}/certificats/from-invoices`, { invoiceIds: [invoice.id] });
     expect(created.status).toBe(201);
     expect(created.body).toMatchObject({
       certificateTrack: "supplier_direct_payment",
@@ -454,10 +451,7 @@ describe("supplier direct-payment certificate core", () => {
     const invoice = await insertSupplierInvoice({
       extractedIban: "DE89370400440532013000",
     });
-    const response = await request(
-      "POST",
-      `/api/invoices/${invoice.id}/create-certificat`,
-    );
+    const response = await request("POST", `/api/projects/${projectId}/certificats/from-invoices`, { invoiceIds: [invoice.id] });
     expect(response.status).toBe(409);
     expect(response.body.code).toBe("BANKING_MISMATCH");
   });
@@ -465,8 +459,8 @@ describe("supplier direct-payment certificate core", () => {
   it("allows exactly one concurrent claim of a supplier invoice", async () => {
     const invoice = await insertSupplierInvoice();
     const [first, second] = await Promise.all([
-      request("POST", `/api/invoices/${invoice.id}/create-certificat`),
-      request("POST", `/api/invoices/${invoice.id}/create-certificat`),
+      request("POST", `/api/projects/${projectId}/certificats/from-invoices`, { invoiceIds: [invoice.id] }),
+      request("POST", `/api/projects/${projectId}/certificats/from-invoices`, { invoiceIds: [invoice.id] }),
     ]);
     expect([first.status, second.status].sort()).toEqual([201, 409]);
     const claims = await db
@@ -478,10 +472,7 @@ describe("supplier direct-payment certificate core", () => {
 
   it("reissues with the same supplier track and exact invoice source set", async () => {
     const invoice = await insertSupplierInvoice();
-    const created = await request(
-      "POST",
-      `/api/invoices/${invoice.id}/create-certificat`,
-    );
+    const created = await request("POST", `/api/projects/${projectId}/certificats/from-invoices`, { invoiceIds: [invoice.id] });
     expect(created.status).toBe(201);
     await db
       .update(certificats)
@@ -526,10 +517,7 @@ describe("supplier direct-payment certificate core", () => {
 
   it("rechecks source status before sending an already sealed supplier certificate", async () => {
     const invoice = await insertSupplierInvoice();
-    const created = await request(
-      "POST",
-      `/api/invoices/${invoice.id}/create-certificat`,
-    );
+    const created = await request("POST", `/api/projects/${projectId}/certificats/from-invoices`, { invoiceIds: [invoice.id] });
     expect(created.status).toBe(201);
     await db
       .update(certificats)
@@ -557,10 +545,7 @@ describe("supplier direct-payment certificate core", () => {
 
   it("refuses supplier invoice changes after certificate derivation", async () => {
     const invoice = await insertSupplierInvoice();
-    const created = await request(
-      "POST",
-      `/api/invoices/${invoice.id}/create-certificat`,
-    );
+    const created = await request("POST", `/api/projects/${projectId}/certificats/from-invoices`, { invoiceIds: [invoice.id] });
     expect(created.status).toBe(201);
     try {
       await db
@@ -582,10 +567,7 @@ describe("supplier direct-payment certificate core", () => {
 
   it("refuses the final seal transaction when readiness provenance advances", async () => {
     const invoice = await insertSupplierInvoice();
-    const created = await request(
-      "POST",
-      `/api/invoices/${invoice.id}/create-certificat`,
-    );
+    const created = await request("POST", `/api/projects/${projectId}/certificats/from-invoices`, { invoiceIds: [invoice.id] });
     expect(created.status).toBe(201);
     const guardedReadiness = readinessSnapshot();
     readinessSpy.mockImplementation(async () => {

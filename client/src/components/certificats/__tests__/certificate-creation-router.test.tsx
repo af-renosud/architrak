@@ -64,7 +64,6 @@ describe("resolveCertificateCreationOptions", () => {
       devis: { acompteState: "pending", acomptePercent: "30", acompteAmountHt: "2500.00" },
     });
     expect(stored.deposit?.label).toMatch(/^Deposit 30% · 2[\s\u00a0\u202f]500,00 € HT$/);
-    expect(options.goStraightToInvoices).toBe(false);
   });
 
   it("offers the linked, approved deposit invoice as the deposit certificate", () => {
@@ -76,7 +75,6 @@ describe("resolveCertificateCreationOptions", () => {
     expect(options.deposit?.invoiceNumber).toBe("FD00000151");
     expect(options.deposit?.label).toMatch(/^Deposit invoice FD00000151 · 37[\s\u00a0\u202f]008,27 € HT$/);
     expect(options.eligibleInvoices).toEqual([]);
-    expect(options.goStraightToInvoices).toBe(false);
     // Already certified, or still waiting for review: no deposit option.
     expect(resolve({
       devis: { acompteState: "invoiced", acompteInvoiceId: 8 },
@@ -117,7 +115,6 @@ describe("resolveCertificateCreationOptions", () => {
     });
     expect(options.eligibleInvoices.map((i) => i.id)).toEqual([1]);
     expect(options.awaitingReview.map((i) => i.id)).toEqual([5]);
-    expect(options.goStraightToInvoices).toBe(true);
     expect(options.manualAllowed).toBe(false);
   });
 
@@ -126,7 +123,6 @@ describe("resolveCertificateCreationOptions", () => {
       devis: { acompteState: "pending" },
       invoices: [invoice(1, "approved")],
     });
-    expect(options.goStraightToInvoices).toBe(false);
     expect(options.eligibleInvoices).toHaveLength(1);
   });
 
@@ -155,7 +151,6 @@ describe("resolveCertificateCreationOptions", () => {
     expect(options.deposit).toBeNull();
     expect(options.depositNotSetUp?.label).toMatch(/^Deposit 30% · 4[\s\u00a0\u202f]358,22 € HT$/);
     expect(options.depositNotSetUp?.wording).toBe("ACOMPTE DE 30% A LA SIGNATURE DU DEVIS");
-    expect(options.goStraightToInvoices).toBe(false);
     renderRouter(options);
     expect(screen.getByTestId("router-deposit-not-set-up")).toHaveTextContent(/not set up on this quotation/);
   });
@@ -181,9 +176,6 @@ describe("resolveCertificateCreationOptions", () => {
 
 function renderRouter(options: ReturnType<typeof resolve>) {
   const handlers = {
-    onCertifyInvoices: vi.fn(),
-    onGenerateDeposit: vi.fn(async () => undefined),
-    onReviewInvoices: vi.fn(),
     onManualException: vi.fn(),
     onOpenChange: vi.fn(),
   };
@@ -200,28 +192,22 @@ function renderRouter(options: ReturnType<typeof resolve>) {
 }
 
 describe("CertificateCreationRouter", () => {
-  it("offers deposit and invoices, with no manual action while invoices are approved", () => {
-    const handlers = renderRouter(
+  it("links the deposit and approved invoices to their claim workspace, with no manual action", () => {
+    renderRouter(
       resolve({ devis: { acompteState: "pending" }, invoices: [invoice(1, "approved")] }),
     );
-    expect(screen.getByTestId("router-option-deposit")).toBeInTheDocument();
-    expect(screen.getByTestId("router-option-invoices")).toHaveTextContent(
-      "1 approved invoice to certify",
-    );
+    expect(screen.getByTestId("link-router-claim-deposit:42")).toHaveAttribute("href", "/claims/deposit:42");
+    expect(screen.getByTestId("link-router-claim-invoice:1")).toHaveAttribute("href", "/claims/invoice:1");
     expect(screen.queryByTestId("button-router-manual-exception")).not.toBeInTheDocument();
     expect(screen.queryByTestId("router-no-invoice")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByTestId("button-router-certify-invoices"));
-    expect(handlers.onCertifyInvoices).toHaveBeenCalledTimes(1);
+    // No creation path in this dialog: certification happens in the claim.
+    expect(screen.queryByTestId("button-router-certify-invoices")).not.toBeInTheDocument();
   });
 
-  it("links invoices awaiting review and explains there is no approved invoice yet", () => {
-    const handlers = renderRouter(resolve({ invoices: [invoice(5, "draft")] }));
-    expect(screen.getByTestId("router-option-awaiting-review")).toHaveTextContent(
-      "1 invoice is waiting for review.",
-    );
-    expect(screen.getByTestId("router-no-invoice")).toHaveTextContent("No approved invoice yet");
-    fireEvent.click(screen.getByTestId("button-router-review-invoices"));
-    expect(handlers.onReviewInvoices).toHaveBeenCalledTimes(1);
+  it("links invoices still awaiting their check to the claim workspace", () => {
+    renderRouter(resolve({ invoices: [invoice(5, "draft")] }));
+    expect(screen.getByTestId("link-router-claim-invoice:5")).toHaveTextContent("to check");
+    expect(screen.queryByTestId("router-no-invoice")).not.toBeInTheDocument();
   });
 
   it("requires a written reason before opening manual entry", () => {
@@ -245,7 +231,7 @@ describe("CertificateCreationRouter", () => {
 
   it("shows the supplier message without any manual action", () => {
     renderRouter(resolve({ supplier: true }));
-    expect(screen.getByTestId("router-no-invoice")).toHaveTextContent("No approved supplier invoice");
+    expect(screen.getByTestId("router-no-invoice")).toHaveTextContent("No supplier invoice yet");
     expect(screen.queryByTestId("button-router-manual-exception")).not.toBeInTheDocument();
   });
 });

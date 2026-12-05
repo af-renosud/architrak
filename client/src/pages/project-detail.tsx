@@ -1,6 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from "react";
 import { ArchitectInvoiceBadge } from "@/components/certificats/ArchitectInvoiceSection";
-import { useInvoiceAwareCertificatSend } from "@/hooks/use-invoice-aware-certificat-send";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { ProjectNeedsAttentionStrip, ProjectStageTabs } from "@/components/project/ProjectStageTabs";
 import { SectionHeader } from "@/components/ui/section-header";
@@ -48,42 +47,23 @@ import { OutstandingFeesPanel } from "@/components/fees/OutstandingFeesPanel";
 import { OutstandingFeesBanner } from "@/components/fees/OutstandingFeesBanner";
 import { DesignContractCard } from "@/components/projects/DesignContractCard";
 import { ProjectContactEditor } from "@/components/projects/ProjectContactEditor";
-import { BlockedAction, focusActionTarget } from "@/components/ui/blocked-action";
-import { certificateSendRequirements } from "@/components/certificats/certificate-action-requirements";
-import { CreateMultiCertificatDialog, FacturesTab } from "@/components/factures/FacturesTab";
+import { BlockedAction } from "@/components/ui/blocked-action";
+import { FacturesTab } from "@/components/factures/FacturesTab";
 import { openPendingTab, showPdfInTab } from "@/lib/pdf-blob-tab";
-import {
-  CertificateCreationRouter,
-  resolveCertificateCreationOptions,
-  type CertificateCreationOptions,
-} from "@/components/certificats/CertificateCreationRouter";
 import { NeedsReviewTab } from "@/components/reconciliation/NeedsReviewTab";
 import { AccountingStatusBadge } from "@/components/reconciliation/AccountingStatusBadge";
 import { Receipt, Inbox } from "lucide-react";
 import { z } from "zod";
-import { format } from "date-fns";
-import { apiRequest, queryClient, ApiError, projectScopedKey } from "@/lib/queryClient";
-import { getManualCertificatCreationErrorToast } from "@/lib/certificat-creation-errors";
+import { apiRequest, queryClient, projectScopedKey } from "@/lib/queryClient";
 import {
   canSendCertificat,
+  certificatDisplayStatus,
   hasCertificatDeliveryEvidence,
   isFalseSentCertificat,
   type CertificatWithDelivery,
 } from "@/lib/certificat-delivery";
 import { PvReceptionBadge, PvReceptionDialog } from "@/components/marche/PvReceptionDialog";
 import { CertificatDetailDialog } from "@/components/certificats/CertificatDetailDialog";
-import {
-  AutomaticTvaFields,
-  type ManualCertificatPreview,
-} from "@/components/certificats/AutomaticTvaFields";
-import {
-  ManualCertificateTotals,
-  RetentionReview,
-} from "@/components/certificats/ManualCertificateTotals";
-import {
-  manualCertificatPreviewKey,
-  manualCertificatPreviewQueryOptions,
-} from "@/lib/manual-certificat-preview";
 import { PlanningEnvelopeTab } from "@/components/projects/PlanningEnvelopeTab";
 import { CommitmentEvidenceSummary } from "@/components/projects/CommitmentEvidenceSummary";
 import { GlobalProjectBudget } from "@/components/projects/GlobalProjectBudget";
@@ -192,26 +172,6 @@ function ProrataInput({ projectId, initialValue }: { projectId: number; initialV
     </div>
   );
 }
-
-const certFormSchema = z.object({
-  projectId: z.number().int().positive(),
-  contractorId: z.number().int().positive("Select a contractor"),
-  // Task #874 — period entries chain by issue date, so it is required.
-  dateIssued: z
-    .string()
-    .nullable()
-    .refine((value) => !!value, "Enter the issue date"),
-  totalWorksAmount: z.string().min(1, "Enter the works carried out this period"),
-  totalWorksAmountBasis: z.enum(["ht", "ttc"]),
-  pvMvAdjustment: z.string().default("0.00"),
-  retenueOverride: z.string().optional(),
-  status: z.enum(["draft", "ready", "paid"]).default("draft"),
-  notes: z.string().nullable(),
-  // Task #874 — manual entry is an exception; the reason is required and
-  // stored with the certificate.
-  manualExceptionReason: z.string().trim().min(10, "Explain why no invoice is available"),
-});
-type CertFormValues = z.infer<typeof certFormSchema>;
 
 const feeFormSchema = insertFeeSchema.extend({
   feeAmountHt: z.string().min(1, "Required"),
@@ -458,23 +418,6 @@ export default function ProjectDetail() {
   })();
   const { toast } = useToast();
 
-  const [certDialogOpen, setCertDialogOpen] = useState(false);
-  const [certContextDialogOpen, setCertContextDialogOpen] = useState(false);
-  const [routingCertDevisId, setRoutingCertDevisId] = useState<number | null>(null);
-  const [sourceCertContext, setSourceCertContext] = useState<{
-    devis: Devis;
-    contractor: Contractor;
-    invoices: Invoice[];
-  } | null>(null);
-  const [lockedCertContext, setLockedCertContext] = useState<{
-    contractorId: number;
-    devisId: number;
-  } | null>(null);
-  const [certRouterContext, setCertRouterContext] = useState<{
-    devis: Devis;
-    contractor: Contractor;
-    options: CertificateCreationOptions;
-  } | null>(null);
   const [viewingCert, setViewingCert] = useState<CertificatWithDelivery | null>(null);
   const [feeDialogOpen, setFeeDialogOpen] = useState(false);
   const [entryDialogOpen, setEntryDialogOpen] = useState(false);
@@ -624,59 +567,6 @@ export default function ProjectDetail() {
     enabled: !!project,
   });
 
-  const certForm = useForm<z.input<typeof certFormSchema>, unknown, CertFormValues>({
-    resolver: zodResolver(certFormSchema),
-    defaultValues: {
-      projectId: 0, contractorId: 0, dateIssued: null,
-      totalWorksAmount: "0.00", totalWorksAmountBasis: "ht",
-      pvMvAdjustment: "0.00",
-      retenueOverride: undefined, status: "draft", notes: null,
-      manualExceptionReason: "",
-    },
-  });
-
-  const certTotalWorksAmount = certForm.watch("totalWorksAmount");
-  const certTotalWorksAmountBasis = certForm.watch("totalWorksAmountBasis");
-  const certContractorId = certForm.watch("contractorId");
-  const certPvMvAdjustment = certForm.watch("pvMvAdjustment");
-  const certRetenueOverride = certForm.watch("retenueOverride");
-  const certPreviewQuery = useQuery<ManualCertificatPreview>({
-    queryKey: manualCertificatPreviewKey(
-      projectId ?? "",
-      lockedCertContext?.devisId,
-      certContractorId,
-      certTotalWorksAmount,
-      certTotalWorksAmountBasis,
-      certPvMvAdjustment,
-      "period",
-      certRetenueOverride,
-    ),
-    queryFn: async () => {
-      const response = await apiRequest(
-        "POST",
-        `/api/projects/${projectId}/certificats/manual-preview`,
-        {
-          contractorId: lockedCertContext!.contractorId,
-          contextDevisId: lockedCertContext!.devisId,
-          totalWorksAmount: certTotalWorksAmount,
-          totalWorksAmountBasis: certTotalWorksAmountBasis,
-          totalWorksEntry: "period",
-          pvMvAdjustment: certPvMvAdjustment,
-          retenueOverride: certRetenueOverride || undefined,
-        },
-      );
-      return response.json();
-    },
-    enabled:
-      certDialogOpen &&
-      lockedCertContext != null &&
-      certContractorId > 0 &&
-      certTotalWorksAmount !== "" &&
-      Number.isFinite(Number(certTotalWorksAmount)),
-    retry: false,
-    ...manualCertificatPreviewQueryOptions,
-  });
-
   const feeForm = useForm<FeeFormValues>({
     resolver: zodResolver(feeFormSchema),
     defaultValues: {
@@ -820,46 +710,6 @@ export default function ProjectDetail() {
     },
   });
 
-  const createCertMutation = useMutation({
-    mutationFn: async (data: CertFormValues) => {
-      if (!lockedCertContext) {
-        throw new Error("Choose a signed quotation before entering a certificate by hand.");
-      }
-      const payload = {
-        ...data,
-        contractorId: lockedCertContext.contractorId,
-        contextDevisId: lockedCertContext.devisId,
-        totalWorksEntry: "period" as const,
-      };
-      const res = await apiRequest("POST", `/api/projects/${projectId}/certificats`, payload);
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "certificats") });
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "financial-summary") });
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "invoices") });
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "certificat-invoice-links") });
-      setCertDialogOpen(false);
-      setLockedCertContext(null);
-      certForm.reset();
-      toast({ title: "Certificat created successfully" });
-    },
-    onError: (error: Error) => {
-      toast(getManualCertificatCreationErrorToast(error));
-    },
-  });
-
-  const onCreateCertSubmit = (data: CertFormValues) => {
-    if (
-      certPreviewQuery.isFetching ||
-      certPreviewQuery.error ||
-      !certPreviewQuery.data
-    ) {
-      return;
-    }
-    createCertMutation.mutate(data);
-  };
-
   const updateCertStatusMutation = useMutation({
     mutationFn: async ({ id, status }: { id: number; status: string }) => {
       const res = await apiRequest("PATCH", `/api/certificats/${id}`, { status });
@@ -962,51 +812,6 @@ export default function ProjectDetail() {
     },
   });
 
-  const sendCertMutation = useInvoiceAwareCertificatSend<unknown, number>({
-    target: (certId) => ({ projectId: projectId!, certId }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "communications") });
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "certificats") });
-      queryClient.invalidateQueries({ queryKey: projectScopedKey(projectId, "financial-summary") });
-      queryClient.invalidateQueries({ queryKey: ["/api/certificats/unsent"] });
-      toast({ title: "Certificat sent" });
-    },
-    onError: (error: Error) => {
-      // Task #566 — PV de réception gate on the solde certificat.
-      if (error instanceof ApiError && error.status === 422 && error.code === "PV_RECEPTION_REQUIRED") {
-        toast({
-          title: "PV de r\u00E9ception requis",
-          description: error.message,
-          variant: "destructive",
-          duration: 12000,
-        });
-        return;
-      }
-      // Task #225 — same banking-gate translation as previewCertPdf.
-      if (error instanceof ApiError && error.status === 422 && error.code === "BANKING_DETAILS_MISSING") {
-        const data = error.data as { contractorName?: string } | undefined;
-        toast({
-          title: "Coordonn\u00E9es bancaires manquantes",
-          description: `${error.message}${data?.contractorName ? ` (${data.contractorName})` : ""}`,
-          variant: "destructive",
-          duration: 12000,
-        });
-        return;
-      }
-      if (error instanceof ApiError && error.status === 422 && error.code === "BANKING_MISMATCH") {
-        const data = error.data as { contractorName?: string; mismatches?: Array<{ docKind: string; docCode: string }> } | undefined;
-        const docsList = (data?.mismatches ?? []).map(m => `${m.docKind === "devis" ? "Devis" : "Facture"} ${m.docCode}`).join(", ");
-        toast({
-          title: "Coordonn\u00E9es bancaires divergentes",
-          description: `${error.message}${data?.contractorName ? ` (${data.contractorName})` : ""}${docsList ? ` — ${docsList}` : ""}`,
-          variant: "destructive",
-          duration: 15000,
-        });
-        return;
-      }
-      toast({ title: "Error", description: error.message, variant: "destructive" });
-    },
-  });
 
   const sendCommMutation = useMutation({
     mutationFn: async (commId: number) => {
@@ -1159,89 +964,6 @@ export default function ProjectDetail() {
     }
   };
 
-  // Task #874 — manual entry is only reachable from the router's exception
-  // action, always locked to a quotation, never prefilled with invoice sums.
-  const openManualExceptionCert = (
-    context: { contractorId: number; devisId: number },
-    reason: string,
-  ) => {
-    certForm.reset({
-      projectId: parseInt(projectId!), contractorId: context.contractorId,
-      dateIssued: format(new Date(), "yyyy-MM-dd"),
-      totalWorksAmount: "",
-      totalWorksAmountBasis: "ht",
-      pvMvAdjustment: "0.00",
-      retenueOverride: undefined, status: "draft", notes: null,
-      manualExceptionReason: reason,
-    });
-    setLockedCertContext(context);
-    setCertDialogOpen(true);
-  };
-
-  const routeProjectCertCreation = (devisId: number) => {
-    void (async () => {
-      setRoutingCertDevisId(devisId);
-      try {
-        const [devisResult, invoiceResult, linkResult, contractorResult, certResult] = await Promise.all([
-          devisQuery.refetch(),
-          projectInvoicesQuery.refetch(),
-          certificatInvoiceLinksQuery.refetch(),
-          contractorsQuery.refetch(),
-          certificatsQuery.refetch(),
-        ]);
-        const failed = [devisResult, invoiceResult, linkResult, contractorResult, certResult].find(
-          (result) => result.isError,
-        );
-        if (failed?.error) throw failed.error;
-
-        const devis = devisResult.data?.find((candidate) => candidate.id === devisId);
-        if (!devis || devis.status === "void" || devis.signOffStage !== "client_signed_off") {
-          toast({
-            title: "Devis signé requis",
-            description: "Ce devis n’est plus disponible pour créer un certificat.",
-            variant: "destructive",
-          });
-          return;
-        }
-        const contractor = contractorResult.data?.find(
-          (candidate) => candidate.id === devis.contractorId,
-        );
-        if (!contractor) {
-          toast({
-            title: "Entreprise introuvable",
-            description: "Actualisez le projet puis réessayez.",
-            variant: "destructive",
-          });
-          return;
-        }
-
-        const options = resolveCertificateCreationOptions({
-          devis,
-          contractor,
-          invoices: invoiceResult.data ?? [],
-          linkedInvoiceIds: new Set((linkResult.data ?? []).map((link) => link.invoiceId)),
-          certificats: certResult.data ?? [],
-        });
-
-        setCertContextDialogOpen(false);
-        if (options.goStraightToInvoices) {
-          setSourceCertContext({ devis, contractor, invoices: options.eligibleInvoices });
-          return;
-        }
-        setCertRouterContext({ devis, contractor, options });
-      } catch (error) {
-        toast({
-          title: "Impossible de préparer le certificat",
-          description:
-            error instanceof Error ? error.message : "Actualisez le projet puis réessayez.",
-          variant: "destructive",
-        });
-      } finally {
-        setRoutingCertDevisId(null);
-      }
-    })();
-  };
-
   const openCreateFee = () => {
     feeForm.reset({
       projectId: parseInt(projectId!), feeType: "works_percentage",
@@ -1276,8 +998,9 @@ export default function ProjectDetail() {
 
   const isArchived = !!project?.archivedAt;
 
-  const getNextCertStatus = (s: string) => ({ draft: "ready", sent: "paid" }[s] ?? null);
-  const getNextCertLabel = (s: string) => ({ draft: "Mark Ready", sent: "Mark Paid" }[s] ?? null);
+  // No "Ready" step: drafts are issued and sent from the claim workspace.
+  const getNextCertStatus = (s: string) => ({ sent: "paid" }[s] ?? null);
+  const getNextCertLabel = (s: string) => ({ sent: "Mark Paid" }[s] ?? null);
 
   if (isLoading) {
     return (
@@ -1308,7 +1031,6 @@ export default function ProjectDetail() {
 
   return (
     <AppLayout>
-      {sendCertMutation.confirmationDialog}
       <div className="space-y-8">
         <div className="flex items-center gap-3 flex-wrap">
           <Link href="/projets">
@@ -1720,10 +1442,6 @@ export default function ProjectDetail() {
               initialExpandedDevisId={deepLinkDevisId}
               initialFocusedCheckId={deepLinkCheckId}
               onGoToIntake={() => setActiveTab("intake")}
-              onCreateCertificat={(context) => {
-                setActiveTab("certificats");
-                routeProjectCertCreation(context.devisId);
-              }}
             />
           </PreservedTabsContent>
 
@@ -2139,11 +1857,18 @@ export default function ProjectDetail() {
 
           <TabsContent value="certificats">
             <div className="space-y-4">
-              <div className="flex items-center justify-end">
-                 <Button onClick={() => setCertContextDialogOpen(true)} disabled={isArchived} data-testid="button-new-cert-tab">
-                  <Plus size={14} />
-                  <span className="text-[9px] font-bold uppercase tracking-widest">New Certificat</span>
-                </Button>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#0B2545]/15 bg-[#0B2545]/5 px-3 py-2" data-testid="notice-cert-tab-workspace">
+                <p className="text-[11px] text-muted-foreground">
+                  New certificates are checked, issued and sent from each claim. Start from the To certify list.
+                </p>
+                <div className="flex gap-2">
+                  <Button variant="outline" size="sm" className="h-8 text-[10px] font-bold uppercase tracking-widest" onClick={() => setActiveTab("factures")} data-testid="link-cert-tab-to-certify">
+                    To certify
+                  </Button>
+                  <Link href={`/certificats?projectId=${projectId}`} className="inline-flex h-8 items-center rounded-md border bg-background px-3 text-[10px] font-bold uppercase tracking-widest hover:bg-accent" data-testid="link-cert-tab-certificats-page">
+                    Certificats page
+                  </Link>
+                </div>
               </div>
               {certificatsList && certificatsList.length > 0 ? (
                 <div className="space-y-3">
@@ -2196,7 +1921,7 @@ export default function ProjectDetail() {
                                 Partiel <Amount value={paidByCert.get(c.id) ?? 0} denomination="TTC" />
                               </span>
                             )}
-                            <StatusBadge status={c.status} />
+                            <StatusBadge status={certificatDisplayStatus(c.status)} />
                             {falseSent && (
                               <span
                                 className="text-[9px] font-bold uppercase tracking-widest px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200"
@@ -2214,26 +1939,6 @@ export default function ProjectDetail() {
                                 le {new Date(c.sentAt!).toLocaleDateString("fr-FR")}
                               </span>
                             )}
-                            {(
-                              <BlockedAction
-                                actionLabel="Before sending this certificate"
-                                requirements={[
-                                  ...certificateSendRequirements(c, () => focusActionTarget(`[data-testid="button-advance-cert-tab-${c.id}"]`)),
-                                  ...(isArchived ? [{ id: "archived", kind: "readonly" as const, message: "This project is archived. Restore it before sending certificates." }] : []),
-                                ]}
-                                variant="outline"
-                                onClick={() => sendCertMutation.mutate(c.id)}
-                                disabled={sendCertMutation.isPending}
-                                data-testid={`button-send-cert-tab-${c.id}`}
-                              >
-                                {sendCertMutation.isPending ? (
-                                  <Loader2 size={12} className="animate-spin" />
-                                ) : (
-                                  <Send size={12} />
-                                )}
-                                <span className="text-[8px] font-bold uppercase tracking-widest">Send to client</span>
-                              </BlockedAction>
-                            )}
                             {/* Task #465 — sealed certificats flip to paid via
                                 the payment ledger (Certificats page), never a
                                 manual status shortcut. */}
@@ -2242,7 +1947,6 @@ export default function ProjectDetail() {
                                 actionLabel="Before changing this certificate's status"
                                 requirements={[
                                   ...(isArchived ? [{ id: "archived", kind: "readonly" as const, message: "This project is archived. Restore it before changing certificates." }] : []),
-                                  ...(nextStatus === "ready" && c.certificateTrack !== "supplier_direct_payment" && contractors?.some(contractor => contractor.id === c.contractorId && !contractor.iban) ? [{ id: "banking", message: "No IBAN is available in the ArchiTrak record. Save banking details in ArchiDoc and allow synchronisation before issuing this certificate.", href: `/entreprises/${c.contractorId}#banking`, linkLabel: "View banking details" }] : []),
                                 ]}
                                 variant="outline"
                                 onClick={() => updateCertStatusMutation.mutate({ id: c.id, status: nextStatus })}
@@ -2308,281 +2012,13 @@ export default function ProjectDetail() {
             {/* Task #573 — shared payment-capable dialog replaces the local read-only one */}
             {viewingCert && (
               <CertificatDetailDialog
-                cert={viewingCert}
+                // Follow the live list so a send from the dialog shows its new state.
+                cert={certificatsList?.find((c) => c.id === viewingCert.id) ?? viewingCert}
                 contractor={contractors?.find((c) => c.id === viewingCert.contractorId)}
                 onClose={() => setViewingCert(null)}
               />
             )}
 
-            <Dialog open={certContextDialogOpen} onOpenChange={setCertContextDialogOpen}>
-              <DialogContent className="max-w-lg">
-                <DialogHeader>
-                  <DialogTitle className="text-[16px] font-black uppercase tracking-tight">
-                    Choose a signed quotation
-                  </DialogTitle>
-                  <DialogDescription>
-                    Pick the quotation to certify. You will then see its deposit and approved invoices.
-                  </DialogDescription>
-                </DialogHeader>
-                <div className="space-y-2" data-testid="list-certificat-contexts">
-                  {(devisList ?? [])
-                    .filter(
-                      (devis) =>
-                        devis.status !== "void" &&
-                        devis.signOffStage === "client_signed_off" &&
-                        contractors?.some((contractor) => contractor.id === devis.contractorId),
-                    )
-                    .map((devis) => {
-                      const contractor = contractors?.find(
-                        (candidate) => candidate.id === devis.contractorId,
-                      );
-                      const isRouting = routingCertDevisId === devis.id;
-                      return (
-                        <Button
-                          key={devis.id}
-                          variant="outline"
-                          className="h-auto w-full justify-between gap-3 px-3 py-3 text-left"
-                          disabled={routingCertDevisId !== null}
-                          onClick={() => routeProjectCertCreation(devis.id)}
-                          data-testid={`button-certificat-context-${devis.id}`}
-                        >
-                          <span className="min-w-0">
-                            <span className="block truncate text-[12px] font-semibold text-foreground">
-                              {devis.devisCode || `Devis #${devis.id}`}
-                            </span>
-                            <span className="block truncate text-[10px] text-muted-foreground">
-                              {contractor?.name}
-                              {contractor?.archidocPartnerType === "supplier" ? " · Supplier" : ""}
-                            </span>
-                          </span>
-                          {isRouting ? (
-                            <Loader2 size={14} className="shrink-0 animate-spin" />
-                          ) : (
-                            <ChevronRight size={14} className="shrink-0" />
-                          )}
-                        </Button>
-                      );
-                    })}
-                  {(devisList ?? []).filter(
-                    (devis) =>
-                      devis.status !== "void" &&
-                      devis.signOffStage === "client_signed_off" &&
-                      contractors?.some((contractor) => contractor.id === devis.contractorId),
-                  ).length === 0 && (
-                    <p
-                      className="rounded-lg border border-dashed px-3 py-6 text-center text-[12px] text-muted-foreground"
-                      data-testid="empty-certificat-contexts"
-                    >
-                      No signed quotation is available for certificate creation.
-                    </p>
-                  )}
-                </div>
-              </DialogContent>
-            </Dialog>
-
-            {certRouterContext && (
-              <CertificateCreationRouter
-                open
-                onOpenChange={(open) => {
-                  if (!open) setCertRouterContext(null);
-                }}
-                devis={certRouterContext.devis}
-                contractorName={certRouterContext.contractor.name}
-                options={certRouterContext.options}
-                onCertifyInvoices={() => {
-                  const { devis, contractor, options } = certRouterContext;
-                  setCertRouterContext(null);
-                  setSourceCertContext({ devis, contractor, invoices: options.eligibleInvoices });
-                }}
-                onGenerateDeposit={async () => {
-                  const res = await apiRequest(
-                    "POST",
-                    `/api/devis/${certRouterContext.devis.id}/acompte/generate-certificat`,
-                    {},
-                  );
-                  const cert: { certificateRef?: string } = await res.json();
-                  for (const segment of ["devis", "certificats", "financial-summary"]) {
-                    queryClient.invalidateQueries({
-                      queryKey: projectScopedKey(projectId, segment),
-                    });
-                  }
-                  toast({
-                    title: "Deposit certificate created",
-                    description: cert.certificateRef
-                      ? `${cert.certificateRef} — draft created. Review it, then issue and send it.`
-                      : "Draft created. Review it, then issue and send it.",
-                  });
-                }}
-                onReviewInvoices={() => {
-                  setCertRouterContext(null);
-                  setActiveTab("factures");
-                }}
-                onManualException={(reason) => {
-                  const { devis } = certRouterContext;
-                  setCertRouterContext(null);
-                  openManualExceptionCert(
-                    { contractorId: devis.contractorId, devisId: devis.id },
-                    reason,
-                  );
-                }}
-              />
-            )}
-
-            {sourceCertContext && (
-              <CreateMultiCertificatDialog
-                invoices={sourceCertContext.invoices}
-                contractorName={sourceCertContext.contractor.name}
-                contractorIban={sourceCertContext.contractor.iban}
-                projectId={String(projectId)}
-                context={{
-                  projectLabel: project?.name ?? `Projet #${projectId}`,
-                  devisLabel:
-                    sourceCertContext.devis.devisCode || `Devis #${sourceCertContext.devis.id}`,
-                }}
-                onClose={() => setSourceCertContext(null)}
-                onCreated={() => {
-                  for (const segment of [
-                    "certificats",
-                    "financial-summary",
-                    "invoices",
-                    "certificat-invoice-links",
-                  ]) {
-                    queryClient.invalidateQueries({
-                      queryKey: projectScopedKey(projectId, segment),
-                    });
-                  }
-                }}
-              />
-            )}
-
-            <Dialog open={certDialogOpen} onOpenChange={(open) => {
-              if (!open) setLockedCertContext(null);
-              setCertDialogOpen(open);
-            }}>
-              <DialogContent className="max-w-lg max-h-[90vh] overflow-y-auto">
-                <DialogHeader>
-                  <DialogTitle className="text-[16px] font-black uppercase tracking-tight">Certify without an invoice</DialogTitle>
-                  <DialogDescription>
-                    Exception: you are entering the figures by hand. The project, quotation and contractor are fixed from the quotation you selected.
-                  </DialogDescription>
-                </DialogHeader>
-                <Form {...certForm}>
-                  <form onSubmit={certForm.handleSubmit(onCreateCertSubmit)} className="space-y-4">
-                    {lockedCertContext && (
-                      <div
-                        className="grid grid-cols-1 gap-2 rounded-lg border border-[#0B2545]/15 bg-[#0B2545]/5 px-3 py-2 sm:grid-cols-2"
-                        data-testid="context-certificat-manual"
-                      >
-                        <div>
-                          <TechnicalLabel>Projet verrouillé</TechnicalLabel>
-                          <p className="text-[12px] font-semibold text-[#0B2545]">
-                            {project?.name ?? `Projet #${projectId}`}
-                          </p>
-                        </div>
-                        <div>
-                          <TechnicalLabel>Devis verrouillé</TechnicalLabel>
-                          <p className="text-[12px] font-semibold text-[#0B2545]">
-                            {devisList?.find((devis) => devis.id === lockedCertContext.devisId)?.devisCode ??
-                              `Devis #${lockedCertContext.devisId}`}
-                          </p>
-                        </div>
-                      </div>
-                    )}
-                    <FormField control={certForm.control} name="manualExceptionReason" render={({ field }) => (
-                      <FormItem>
-                        <FormLabel><TechnicalLabel>Reason for certifying without an invoice</TechnicalLabel></FormLabel>
-                        <FormControl><Textarea {...field} className="resize-none" maxLength={1000} data-testid="input-cert-exception-reason-tab" /></FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )} />
-                    <FormField control={certForm.control} name="contractorId" render={({ field }) => (
-                      <FormItem>
-                        <FormLabel><TechnicalLabel>Contractor</TechnicalLabel></FormLabel>
-                        <Select disabled={lockedCertContext !== null} onValueChange={(v) => field.onChange(parseInt(v))} value={field.value ? String(field.value) : ""}>
-                          <FormControl><SelectTrigger data-testid="select-cert-contractor-tab"><SelectValue placeholder="Select" /></SelectTrigger></FormControl>
-                          <SelectContent>
-                            {(contractors ?? [])
-                              .filter((c) => !c.archidocOrphanedAt && c.archidocPartnerType !== "supplier")
-                              .map((c) => <SelectItem key={c.id} value={String(c.id)}>{c.name}</SelectItem>)}
-                          </SelectContent>
-                        </Select>
-                        <FormMessage />
-                      </FormItem>
-                    )} />
-                    <FormField control={certForm.control} name="dateIssued" render={({ field }) => (
-                      <FormItem>
-                        <FormLabel><TechnicalLabel>Date</TechnicalLabel></FormLabel>
-                        <FormControl><Input type="date" {...field} value={field.value ?? ""} onChange={(e) => field.onChange(e.target.value || null)} data-testid="input-cert-date-tab" /></FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )} />
-                    <AutomaticTvaFields
-                      enteredAmount={certTotalWorksAmount}
-                      basis={certTotalWorksAmountBasis}
-                      preview={certPreviewQuery.data}
-                      isLoading={certPreviewQuery.isFetching}
-                      error={certPreviewQuery.error}
-                      onEdit={(basis, value) => {
-                        certForm.setValue("totalWorksAmountBasis", basis, {
-                          shouldValidate: true,
-                        });
-                        certForm.setValue("totalWorksAmount", value, {
-                          shouldDirty: true,
-                          shouldValidate: true,
-                        });
-                      }}
-                      testIdPrefix="input-cert-works-tab"
-                    />
-                    <div className="grid grid-cols-2 gap-4">
-                      <FormField control={certForm.control} name="pvMvAdjustment" render={({ field }) => (
-                        <FormItem>
-                          <FormLabel><TechnicalLabel>Variations to date, PV/MV (HT)</TechnicalLabel></FormLabel>
-                          <FormControl><Input {...field} value={field.value ?? "0.00"} type="number" step="0.01" data-testid="input-cert-pvmv-tab" /></FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )} />
-                    </div>
-                    <FormField control={certForm.control} name="retenueOverride" render={({ field }) => (
-                      <RetentionReview
-                        preview={certPreviewQuery.data}
-                        isLoading={certPreviewQuery.isFetching}
-                        error={certPreviewQuery.error}
-                        value={field.value}
-                        onChange={field.onChange}
-                        inputId="input-cert-retenue-tab"
-                      />
-                    )} />
-                    <ManualCertificateTotals
-                      preview={certPreviewQuery.data}
-                      isLoading={certPreviewQuery.isFetching}
-                      error={certPreviewQuery.error}
-                    />
-                    <FormField control={certForm.control} name="notes" render={({ field }) => (
-                      <FormItem>
-                        <FormLabel><TechnicalLabel>Notes</TechnicalLabel></FormLabel>
-                        <FormControl><Textarea {...field} value={field.value ?? ""} onChange={(e) => field.onChange(e.target.value || null)} className="resize-none" data-testid="input-cert-notes-tab" /></FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )} />
-                    <Button
-                      type="submit"
-                      className="w-full"
-                      disabled={
-                        createCertMutation.isPending ||
-                        certPreviewQuery.isFetching ||
-                        !!certPreviewQuery.error ||
-                        !certPreviewQuery.data
-                      }
-                      data-testid="button-submit-cert-tab"
-                    >
-                      <span className="text-[9px] font-bold uppercase tracking-widest">
-                        {createCertMutation.isPending ? "Creating..." : "Create certificate"}
-                      </span>
-                    </Button>
-                  </form>
-                </Form>
-              </DialogContent>
-            </Dialog>
           </TabsContent>
 
           <TabsContent value="honoraires">
@@ -3027,16 +2463,14 @@ export default function ProjectDetail() {
                       {certificatsList.filter(canSendCertificat).map(cert => (
                         <div key={cert.id} className="flex flex-col items-start gap-1">
                         <ArchitectInvoiceBadge certId={cert.id} />
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => sendCertMutation.mutate(cert.id)}
-                          disabled={sendCertMutation.isPending || isArchived}
-                          data-testid={`button-send-cert-${cert.id}`}
+                        <Link
+                          href={`/certificats?projectId=${projectId}&certificatId=${cert.id}`}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-md border bg-background px-3 hover:bg-accent"
+                          data-testid={`link-unsent-cert-${cert.id}`}
                         >
                           <Send size={12} />
-                          <span className="text-[8px] font-bold uppercase tracking-widest">Send {cert.certificateRef}</span>
-                        </Button>
+                          <span className="text-[8px] font-bold uppercase tracking-widest">Not emailed · open {cert.certificateRef}</span>
+                        </Link>
                         </div>
                       ))}
                     </div>

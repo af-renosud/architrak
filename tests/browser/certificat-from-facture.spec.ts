@@ -2,18 +2,16 @@ import { test, expect, type APIRequestContext } from "@playwright/test";
 import { Client } from "pg";
 
 /**
- * E2E coverage for the "Créer le certificat" button on the Factures tab
- * (task #497 — verifying the task #496 UI flow).
+ * E2E coverage for the invoice card on the Factures tab after the direct
+ * "Créer le certificat" button was retired in favour of the claim workspace.
  *
  * Verifies:
- *   1. Clicking `button-create-certificat-facture-<id>` on an eligible invoice
- *      card opens the read-only confirmation dialog.
- *   2. The dialog shows server-derived figures: `text-preview-total-works` and
- *      `text-preview-net-ht` are visible and non-empty.
- *   3. Confirming (`button-confirm-create-certificat`) fires the POST, shows a
- *      success toast, and the card now shows `badge-certified-facture-<id>`.
- *   4. The button is gone after certification.
- *   5. Clicking the badge navigates to `/certificats?projectId=<id>`.
+ *   1. An approved invoice card shows `link-facture-open-claim-<id>` pointing
+ *      to `/claims/invoice:<id>`, and no direct create button or dialog.
+ *   2. The link opens the claim workspace route.
+ *   3. Once a certificate is created through the workspace endpoint, the card
+ *      shows `badge-certified-facture-<id>` and the claim link is gone.
+ *   4. Clicking the badge navigates to `/certificats?projectId=<id>`.
  *
  * Seeds: project → contractor → marche → devis → invoice (all via direct pg
  * because there is no public API for marches, and exact field control is
@@ -46,7 +44,7 @@ async function seed(db: Client, uniq: string): Promise<Seeded> {
   const projectId = projRes.rows[0].id;
 
   const ctorRes = await db.query<{ id: number }>(
-    `INSERT INTO contractors (name) VALUES ($1) RETURNING id`,
+    `INSERT INTO contractors (name, iban) VALUES ($1, 'FR7630006000011234567890189') RETURNING id`,
     [`${SEED_PREFIX}contractor-${uniq}`],
   );
   const contractorId = ctorRes.rows[0].id;
@@ -74,12 +72,12 @@ async function seed(db: Client, uniq: string): Promise<Seeded> {
   );
   const devisId = devisRes.rows[0].id;
 
-  // A confirmed (non-void, non-acompte) invoice triggers the button.
+  // An approved (non-void, non-acompte) invoice is ready to certify.
   const invRes = await db.query<{ id: number }>(
     `INSERT INTO invoices
        (devis_id, contractor_id, project_id,
         invoice_number, amount_ht, tva_amount, amount_ttc, status)
-     VALUES ($1, $2, $3, $4, '8000.00', '1600.00', '9600.00', 'pending')
+     VALUES ($1, $2, $3, $4, '8000.00', '1600.00', '9600.00', 'approved')
      RETURNING id`,
     [devisId, contractorId, projectId, `${SEED_PREFIX}INV-${uniq}`],
   );
@@ -127,9 +125,9 @@ async function devLogin(api: APIRequestContext, email: string) {
   ).toBe(true);
 }
 
-test.describe("Factures tab — Créer le certificat button (task #497)", () => {
+test.describe("Factures tab — invoice card routes to the claim workspace", () => {
   test(
-    "button opens read-only dialog, confirm creates cert, badge replaces button, badge navigates to /certificats",
+    "Open claim link replaces direct creation; badge appears once certified and navigates to /certificats",
     async ({ browser }) => {
       const databaseUrl = process.env.DATABASE_URL;
       expect(
@@ -154,49 +152,27 @@ test.describe("Factures tab — Créer le certificat button (task #497)", () => 
         const page = await context.newPage();
         await page.goto(`/projets/${s.projectId}?tab=factures`);
 
-        // ── 1. The "Créer le certificat" button is visible on the invoice card ──
-        const createBtn = page.getByTestId(
-          `button-create-certificat-facture-${s.invoiceId}`,
+        // ── 1. The card links to the claim workspace; no direct creation ──────
+        const claimLink = page.getByTestId(`link-facture-open-claim-${s.invoiceId}`);
+        await expect(claimLink).toBeVisible({ timeout: 15_000 });
+        await expect(claimLink).toHaveAttribute("href", `/claims/invoice:${s.invoiceId}`);
+        await expect(page.getByTestId(`button-create-certificat-facture-${s.invoiceId}`)).toHaveCount(0);
+        await expect(page.getByTestId("dialog-create-certificat")).toHaveCount(0);
+
+        // ── 2. The link opens the claim workspace ────────────────────────────
+        await claimLink.click();
+        await page.waitForURL((url) => decodeURIComponent(url.pathname) === `/claims/invoice:${s!.invoiceId}`, { timeout: 8_000 });
+
+        // ── 3. Create through the workspace endpoint; the card shows the badge ─
+        const created = await context.request.post(
+          `/api/projects/${s.projectId}/certificats/from-invoices`,
+          { data: { invoiceIds: [s.invoiceId] } },
         );
-        await expect(createBtn).toBeVisible({ timeout: 15_000 });
-
-        // ── 2. Clicking opens the read-only confirmation dialog ────────────────
-        await createBtn.click();
-
-        const dialog = page.getByTestId("dialog-create-certificat");
-        await expect(dialog).toBeVisible({ timeout: 8_000 });
-
-        // Preview figures derived server-side must be rendered (non-empty).
-        const totalWorks = page.getByTestId("text-preview-total-works");
-        const netHt = page.getByTestId("text-preview-net-ht");
-
-        await expect(totalWorks).toBeVisible({ timeout: 8_000 });
-        await expect(netHt).toBeVisible({ timeout: 8_000 });
-
-        // Sanity: each row should contain at least a numeric digit.
-        await expect(totalWorks).toContainText(/\d/);
-        await expect(netHt).toContainText(/\d/);
-
-        // ── 3. Confirming fires the POST and shows a success toast ─────────────
-        const confirmBtn = page.getByTestId("button-confirm-create-certificat");
-        await expect(confirmBtn).toBeEnabled({ timeout: 5_000 });
-        await confirmBtn.click();
-
-        // Toast title: "Certificat <ref> créé"
-        await expect(page.getByText(/créé/i).first()).toBeVisible({
-          timeout: 8_000,
-        });
-
-        // ── 4. The dialog closes and the badge replaces the button ─────────────
-        await expect(dialog).toHaveCount(0, { timeout: 10_000 });
-
-        const badge = page.getByTestId(
-          `badge-certified-facture-${s.invoiceId}`,
-        );
-        await expect(badge).toBeVisible({ timeout: 10_000 });
-
-        // The create button must be gone now.
-        await expect(createBtn).toHaveCount(0);
+        expect(created.status()).toBe(201);
+        await page.goto(`/projets/${s.projectId}?tab=factures`);
+        const badge = page.getByTestId(`badge-certified-facture-${s.invoiceId}`);
+        await expect(badge).toBeVisible({ timeout: 15_000 });
+        await expect(page.getByTestId(`link-facture-open-claim-${s.invoiceId}`)).toHaveCount(0);
 
         // ── 5. Badge click navigates to /certificats?projectId=<id> ───────────
         await badge.click();

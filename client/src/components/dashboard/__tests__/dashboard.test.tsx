@@ -149,9 +149,8 @@ describe("action-first dashboard", () => {
     await waitFor(() => expect(request).toHaveBeenCalledWith("POST", "/api/fee-entries/8/mark-invoiced", { pennylaneInvoiceRef: "PL-123" }));
   });
 
-  it("retains dispatch dialog and missing-invoice confirmation guard after collapsing its section", async () => {
+  it("retains the dispatch dialog after collapsing and opens each certificate instead of sending here", () => {
     const request = vi.spyOn(api, "apiRequest").mockResolvedValue({ json: async () => ({}) } as Response);
-    vi.spyOn(queryClient, "fetchQuery").mockResolvedValue({ attached: false, locked: false });
     mount();
     const dispatchToggle = disclosure("Certificates awaiting dispatch");
     fireEvent.click(screen.getByTestId("card-unsent-certificats"));
@@ -159,11 +158,9 @@ describe("action-first dashboard", () => {
     fireEvent.click(dispatchToggle);
     expect(screen.getByTestId("dialog-unsent-certificats")).toBeVisible();
     expect(screen.getByTestId("label-false-sent-certificat-42")).toBeVisible();
-    fireEvent.click(screen.getByTestId("button-send-unsent-certificat-42"));
-    await screen.findByTestId("architect-invoice-send-reminder");
+    expect(screen.getByTestId("link-open-unsent-certificat-42")).toHaveAttribute("href", "/certificats?projectId=9&certificatId=42");
+    expect(screen.queryByTestId("button-send-unsent-certificat-42")).toBeNull();
     expect(request).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByTestId("send-without-architect-invoice"));
-    await waitFor(() => expect(request).toHaveBeenCalledWith("POST", "/api/projects/9/certificats/42/send", { confirmWithoutArchitectInvoice: true }));
   });
 
   it("keeps Gmail failures visible, reconnect reachable, and check-now behavior intact", async () => {

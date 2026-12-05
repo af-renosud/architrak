@@ -11,4 +11,5 @@ description: Durable decisions behind the per-claim check → certificate → se
 - A deposit with no invoice has no document approval behind it: certification waits for an explicit architect check bound to the exact figures shown.
 - A final certificate is chosen by the architect (never auto-detected) and created in one audited step with its release/PV-override choices; an override reason must be deliberately confirmed, never captured mid-typing.
 - UI gates on corrected on-screen figures; the server re-validates authoritatively.
+- Old payment paths are retired (architect sign-off): outside the workspace, screens show status + "Open claim" links only; the certificate detail dialog's Send is the single kept fallback, and must stay gated on undelivered + follow the live list. A source-scan test enforces no bypass.
 **How to apply:** when touching Devis questions, payment-claim keys, deposit certification or the certificat send gate.
