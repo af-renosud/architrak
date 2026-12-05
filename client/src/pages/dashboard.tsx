@@ -35,6 +35,7 @@ import BurnUpChart from "@/components/dashboard/BurnUpChart";
 import { Briefcase, ReceiptEuro } from "lucide-react";
 import { OutstandingFeesPanel } from "@/components/fees/OutstandingFeesPanel";
 import { DashboardDisclosure, DashboardQueryState } from "@/components/dashboard/DashboardDisclosure";
+import { ToCertifyList } from "@/components/payments/ToCertifyList";
 import type { OutstandingFeeSummary } from "@shared/fee-description";
 
 interface DesignContractDashboardAction {
@@ -718,6 +719,7 @@ export default function Dashboard() {
         )}
         </DashboardDisclosure>
 
+        <ToCertifyList />
         <UnsentCertificatsAlert />
         <DesignFeeActionsStrip />
         <DetectedFeeInvoicesAlert />

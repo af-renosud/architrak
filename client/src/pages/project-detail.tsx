@@ -42,6 +42,7 @@ import {
 } from "@/components/communications/ContextEmailResendButton";
 import { DevisTab } from "@/components/devis/DevisTab";
 import { PreservedTabsContent } from "@/components/devis/DevisWorkflow";
+import { ToCertifyList } from "@/components/payments/ToCertifyList";
 import { IntakeTab } from "@/components/intake/IntakeTab";
 import { OutstandingFeesPanel } from "@/components/fees/OutstandingFeesPanel";
 import { OutstandingFeesBanner } from "@/components/fees/OutstandingFeesBanner";
@@ -1727,6 +1728,9 @@ export default function ProjectDetail() {
           </PreservedTabsContent>
 
           <TabsContent value="factures">
+            <div className="mb-4">
+              <ToCertifyList projectId={parseInt(projectId!)} />
+            </div>
             <FacturesTab
               projectId={projectId!}
               contractors={contractors ?? []}

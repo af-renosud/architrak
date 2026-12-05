@@ -105,3 +105,4 @@
 - [Situation line matching](situation-line-matching.md) — 0 % lines are usually matching misses, not scrape misses; check ai_extracted_data first.
 - [Situation to certificate](situation-to-certificate.md) — architect chooses: situation IS the invoice, or link the separate invoice; then invoice-first certificate.
 - [Deposit recovery by progress](deposit-recovery-progress.md) — default rule is proportional to progress on the deposit actually paid; deposit invoices certified as works are auto-reclassified.
+- [To-certify claims projection](payment-claims-projection.md) — list mirrors certificate eligibility rules elsewhere; change both together; final not auto-detected.

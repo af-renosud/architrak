@@ -36,6 +36,7 @@ function seed() {
   queryClient.setQueryData(["/api/auth/user"], { id: 1, gmailLinked: true });
   queryClient.setQueryData(["/api/gmail/status"], health);
   queryClient.setQueryData(["/api/gmail/stuck-messages"], [{ userId: 1, messageId: "stuck/test", failCount: 5, lastFailedAt: "2026-06-01T10:00:00Z" }]);
+  queryClient.setQueryData(["/api/payment-claims"], { groups: [], totals: { toCheck: 0, checked: 0 } });
   queryClient.setQueryData(["/api/certificats/unsent"], [{
     certificatId: 42, certificateRef: "CERT-42", certificateStatus: "sent", netToPayTtc: "120",
     projectId: 9, projectName: "Test project", contractorId: 3, contractorName: "Contractor", isSolde: false,

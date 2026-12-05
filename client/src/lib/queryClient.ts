@@ -1,4 +1,4 @@
-import { QueryClient, QueryFunction } from "@tanstack/react-query";
+import { MutationCache, QueryClient, QueryFunction } from "@tanstack/react-query";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -113,7 +113,26 @@ export function invalidateCertificatPaymentData() {
   queryClient.invalidateQueries({ queryKey: ["/api/dashboard/summary"] });
 }
 
-export const queryClient = new QueryClient({
+/**
+ * The "To certify" list summarises invoices, situations, deposits and
+ * certificats across every screen. Rather than hand-picking the dozens of
+ * mutations that can change it, any successful mutation marks it stale.
+ */
+export const PAYMENT_CLAIMS_PATH = "/api/payment-claims";
+
+export function invalidatePaymentClaims() {
+  return queryClient.invalidateQueries({
+    predicate: (query) =>
+      typeof query.queryKey[0] === "string" && query.queryKey[0].startsWith(PAYMENT_CLAIMS_PATH),
+  });
+}
+
+export const queryClient: QueryClient = new QueryClient({
+  mutationCache: new MutationCache({
+    onSuccess: () => {
+      void invalidatePaymentClaims();
+    },
+  }),
   defaultOptions: {
     queries: {
       queryFn: getQueryFn({ on401: "throw" }),
